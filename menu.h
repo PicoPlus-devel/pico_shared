@@ -172,7 +172,7 @@ struct MenuEmulatorOption
     int (*get)(void);                // the choice in effect
     void (*set)(int choice);         // SAVE: the choice to keep
 };
-#define MENU_MAX_EMULATOR_OPTIONS 8
+#define MENU_MAX_EMULATOR_OPTIONS 12 // RoboCop 2 has 12 DIP switches
 void menuSetEmulatorOptions(const MenuEmulatorOption *options, int count);
 
 // Put a tape in the deck because the console just asked for one. Called from the
