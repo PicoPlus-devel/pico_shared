@@ -226,6 +226,8 @@ namespace Frens
     // PicoDVI shows the nearer row, so a row is on one or two lines, and needs
     // the width to be a multiple of 4. PicoDVI scanlines blank every odd line,
     // which would hide rows, so an app should not offer them with a custom size.
+    // HSTX also takes widths above 320 when the app sets HSTX_MAX_FRAME_WIDTH
+    // (see hstx_setFrameSize in drivers/pico_hdmi/hstx.h): stretched 3:5.
     // Returns false, and leaves the layout as it was, if the size does not fit.
     bool setFrameSize(int width, int height);
     // A row of the framebuffer, at the stride of the current layout.

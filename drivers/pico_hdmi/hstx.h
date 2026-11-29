@@ -36,7 +36,19 @@ uint16_t *hstx_getlineFromFramebuffer(int scanline);
 // taller than 240 rows, such as an upright arcade screen. Returns false, and
 // leaves the layout as it was, if width * height * 2 bytes do not fit the
 // framebuffer. hstx_getlineFromFramebuffer() follows the new stride.
+// Wider than 320 (only with HSTX_MAX_FRAME_WIDTH, at most 384, and
+// HSTX_FRAMEBUFFER_BYTES set to fit, in the app's CMake): the width a
+// multiple of 6, every 3 pixels stretched to 5 (384 fills the 640 columns),
+// each row on two lines (height at most 240), centred between black lines.
+// For a 384-pixel arcade picture (pico-cps1).
 bool hstx_setFrameSize(int width, int height);
+#if defined(HSTX_MAX_FRAME_WIDTH) && HSTX_MAX_FRAME_WIDTH > 320
+// The same 3:5 stretch for any even width up to 384 (each 6 pixels to 10; a
+// remainder of 2 or 4 pixels doubled), the rows shown twice when there are
+// at most 240 of them, else scaled to the 480 lines as above. For the
+// upright picture of a vertical arcade game, 224 x 384 (pico-cps1).
+bool hstx_setFrameSizeStretched(int width, int height);
+#endif
 #endif
 void hstx_init(bool dviOnly);
 void video_output_core1_run(void);

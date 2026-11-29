@@ -8,7 +8,12 @@
 #include "stdio.h"
 // Custom changes
 volatile bool HSTX_vblank = false;
-static uint8_t FRAMEBUFFER[(MODE_H_ACTIVE_PIXELS / 2) * (MODE_V_ACTIVE_LINES / 2) * 2] __attribute__((aligned(4)));
+// The framebuffer, 320x240 RGB555 by default. An app with a wider picture
+// (HSTX_MAX_FRAME_WIDTH, see hstx_setFrameSize) gives its size in bytes.
+#ifndef HSTX_FRAMEBUFFER_BYTES
+#define HSTX_FRAMEBUFFER_BYTES ((MODE_H_ACTIVE_PIXELS / 2) * (MODE_V_ACTIVE_LINES / 2) * 2)
+#endif
+static uint8_t FRAMEBUFFER[HSTX_FRAMEBUFFER_BYTES] __attribute__((aligned(4)));
 // uint16_t ALIGNED HDMIlines[2][MODE_H_ACTIVE_PIXELS] = {0};
 static uint8_t *WriteBuf = FRAMEBUFFER;
 static uint8_t *DisplayBuf = FRAMEBUFFER;
@@ -21,13 +26,24 @@ static volatile int scanlineType = 0;
 static volatile int scanlineMode = 0;
 #define HRes (MODE_H_ACTIVE_PIXELS / 2) // 320
 #define VRes (MODE_V_ACTIVE_LINES / 2)  // 240
+// The widest framebuffer hstx_setFrameSize() takes: 320 unless the app's
+// CMake sets more (at most 384, see stretch35_line); widths above 320 need
+// HSTX_CUSTOM_FRAME_SIZE.
+#ifndef HSTX_MAX_FRAME_WIDTH
+#define HSTX_MAX_FRAME_WIDTH HRes
+#endif
+#if HSTX_MAX_FRAME_WIDTH > HRes && !HSTX_CUSTOM_FRAME_SIZE
+#error "HSTX_MAX_FRAME_WIDTH above 320 needs HSTX_CUSTOM_FRAME_SIZE=1"
+#endif
 #if HSTX_CUSTOM_FRAME_SIZE
 // The framebuffer layout, width | height << 16; see hstx_setFrameSize(). One
 // word, so the scanline callback on core 1 never sees half a change.
 #define FRAME_SIZE(w, h) ((uint32_t)(w) | ((uint32_t)(h) << 16))
+// with hstx_setFrameSizeStretched(): the 3:5 stretch at any width
+#define FRAME_STRETCH 0x80000000u
 static volatile uint32_t frameSize = FRAME_SIZE(HRes, VRes);
 // A blended line of a custom-size framebuffer (in SRAM, like the callback)
-static uint32_t blendLine[HRes / 2];
+static uint32_t blendLine[HSTX_MAX_FRAME_WIDTH / 2];
 #endif
 void hstx_waitForVSync(void)
 {
@@ -124,12 +140,25 @@ uint16_t *__not_in_flash_func(hstx_getlineFromFramebuffer)(int scanline)
 #if HSTX_CUSTOM_FRAME_SIZE
 bool hstx_setFrameSize(int width, int height)
 {
-    if (width <= 0 || height <= 0 || (width & 1) || width > HRes || height > MODE_V_ACTIVE_LINES ||
+    if (width <= 0 || height <= 0 || (width & 1) || width > HSTX_MAX_FRAME_WIDTH || height > MODE_V_ACTIVE_LINES ||
         (uint32_t)width * (uint32_t)height * 2 > sizeof(FRAMEBUFFER))
+        return false;
+    // wider than 320: stretched 3:5, rows on two lines each (stretch35_line)
+    if (width > HRes && (width % 6 || width * 5 / 3 > MODE_H_ACTIVE_PIXELS || height * 2 > MODE_V_ACTIVE_LINES))
         return false;
     frameSize = FRAME_SIZE(width, height);
     return true;
 }
+#if HSTX_MAX_FRAME_WIDTH > HRes
+bool hstx_setFrameSizeStretched(int width, int height)
+{
+    if (width <= 0 || height <= 0 || (width & 1) || width > HSTX_MAX_FRAME_WIDTH || height > MODE_V_ACTIVE_LINES ||
+        (uint32_t)width * (uint32_t)height * 2 > sizeof(FRAMEBUFFER) || (width / 6) * 10 + (width % 6) * 2 > MODE_H_ACTIVE_PIXELS)
+        return false;
+    frameSize = FRAME_SIZE(width, height) | FRAME_STRETCH;
+    return true;
+}
+#endif
 #endif
 void __not_in_flash_func(hstx_vsync_callbackfunc)(void)
 {
@@ -174,6 +203,106 @@ static inline __attribute__((always_inline)) uint32_t *double_pixels(uint32_t *d
     }
     return dst;
 }
+
+#if HSTX_MAX_FRAME_WIDTH > HRes
+/// One output line of a framebuffer wider than 320 (pico-cps1: 384x224), or of
+/// any width set with hstx_setFrameSizeStretched (pico-cps1's upright view,
+/// 224x384): every 3 source pixels become 5 output pixels (2, 2, 1: 384 to
+/// 640), a remainder of 2 or 4 pixels is doubled, and the picture is centred
+/// between black columns. At most 240 rows: each row on two lines, centred
+/// between black lines; more: the rows scaled to the 480 lines, blended as in
+/// scale_line. Per 6 source pixels a..f, read as three pairs, the 5 output
+/// words are a|a, b|b, c|d, d|e, e|f: the second and the fourth pair as they
+/// are. Scanlines as in the 320x240 layout.
+static void __not_in_flash_func(stretch35_line)(int load_line, uint32_t w, uint32_t h, uint32_t *buff,
+                                                int do_scanline, int stype)
+{
+    const uint32_t groups = w / 6, rest = (w % 6) / 2; /* pairs after the groups */
+    const uint32_t used = groups * 5 + rest * 2;       /* output words */
+    const uint32_t border = (MODE_H_ACTIVE_PIXELS / 2 - used) / 2;
+    const uint32_t border_r = MODE_H_ACTIVE_PIXELS / 2 - used - border;
+    // volatile stores: no call to flash-resident memset (see scale_line)
+    volatile uint32_t *bp = buff;
+    const uint32_t *src;
+    if (2 * h <= MODE_V_ACTIVE_LINES)
+    {
+        const uint32_t top = (MODE_V_ACTIVE_LINES - 2 * h) / 2;
+        if ((uint32_t)load_line < top || (uint32_t)load_line >= top + 2 * h)
+        {
+            for (uint32_t i = 0; i < MODE_H_ACTIVE_PIXELS / 2; i++)
+                bp[i] = 0;
+            return;
+        }
+        const uint32_t row = ((uint32_t)load_line - top) >> 1;
+        src = (const uint32_t *)&DisplayBuf[row * w * 2];
+    }
+    else
+    {
+        uint32_t q;
+        const uint32_t row = hstx_scale_row(load_line, h, MODE_V_ACTIVE_LINES, &q);
+        src = (const uint32_t *)&DisplayBuf[row * w * 2];
+        if (q)
+        {
+            hstx_scale_blend(blendLine, src, src + w / 2, w / 2, q);
+            src = blendLine;
+        }
+    }
+    for (uint32_t i = 0; i < border; i++)
+        bp[i] = 0;
+    uint32_t *dst = buff + border;
+    const uint32_t DARKEN_MASK = 0x7BDE7BDEu;
+    if (stype == 1)
+    {
+        // LCD: the high half of each output word darkened
+        for (uint32_t g = 0; g < groups; g++, src += 3, dst += 5)
+        {
+            uint32_t p0 = src[0], p1 = src[1], p2 = src[2];
+            if (do_scanline)
+            {
+                p0 = (p0 & DARKEN_MASK) >> 1;
+                p1 = (p1 & DARKEN_MASK) >> 1;
+                p2 = (p2 & DARKEN_MASK) >> 1;
+            }
+            const uint32_t d0 = (p0 & DARKEN_MASK) >> 1, d1 = (p1 & DARKEN_MASK) >> 1, d2 = (p2 & DARKEN_MASK) >> 1;
+            dst[0] = (p0 & 0xFFFFu) | (d0 << 16);
+            dst[1] = (p0 >> 16) | (d0 & 0xFFFF0000u);
+            dst[2] = (p1 & 0xFFFFu) | (d1 & 0xFFFF0000u);
+            dst[3] = (p1 >> 16) | (d2 << 16);
+            dst[4] = (p2 & 0xFFFFu) | (d2 & 0xFFFF0000u);
+        }
+    }
+    else if (do_scanline)
+    {
+        for (uint32_t g = 0; g < groups; g++, src += 3, dst += 5)
+        {
+            const uint32_t p0 = (src[0] & DARKEN_MASK) >> 1, p1 = (src[1] & DARKEN_MASK) >> 1,
+                           p2 = (src[2] & DARKEN_MASK) >> 1;
+            dst[0] = (p0 & 0xFFFFu) | (p0 << 16);
+            dst[1] = (p0 >> 16) | (p0 & 0xFFFF0000u);
+            dst[2] = p1;
+            dst[3] = (p1 >> 16) | (p2 << 16);
+            dst[4] = p2;
+        }
+    }
+    else
+    {
+        for (uint32_t g = 0; g < groups; g++, src += 3, dst += 5)
+        {
+            const uint32_t p0 = src[0], p1 = src[1], p2 = src[2];
+            dst[0] = (p0 & 0xFFFFu) | (p0 << 16);
+            dst[1] = (p0 >> 16) | (p0 & 0xFFFF0000u);
+            dst[2] = p1;
+            dst[3] = (p1 >> 16) | (p2 << 16);
+            dst[4] = p2;
+        }
+    }
+    if (rest)
+        dst = double_pixels(dst, src, rest, do_scanline, stype);
+    bp = dst;
+    for (uint32_t i = 0; i < border_r; i++)
+        bp[i] = 0;
+}
+#endif
 
 /// One output line of a w x h framebuffer (stride w) other than 320x240: the
 /// rows are scaled to the 480 lines as described in hstx_scale.h, and each
@@ -267,6 +396,14 @@ void __not_in_flash_func(scanline_callbackfunc)(uint32_t v_scanline, uint32_t ac
 
 #if HSTX_CUSTOM_FRAME_SIZE
     const uint32_t size = frameSize;
+#if HSTX_MAX_FRAME_WIDTH > HRes
+    if ((size & 0xFFFF) > HRes || (size & FRAME_STRETCH))
+    {
+        stretch35_line(load_line, size & 0xFFFF, (size >> 16) & 0x7FFF, buff, (load_line & 1) && enableScanLines,
+                       enableScanLines ? scanlineType : 0);
+        return;
+    }
+#endif
     if (size != FRAME_SIZE(HRes, VRes))
     {
         scale_line(load_line, size & 0xFFFF, size >> 16, buff, (load_line & 1) && enableScanLines,
