@@ -384,7 +384,9 @@ static void __not_in_flash_func(scale_line)(int load_line, uint32_t w, uint32_t 
 ///   two source pixels per uint32_t).
 ///
 /// Any other framebuffer size (hstx_setFrameSize, HSTX_CUSTOM_FRAME_SIZE)
-/// goes to scale_line().
+/// goes to scale_line(). A magnified window (hstx_setZoom, HSTX_ZOOM) has a
+/// callback of its own, zoom_scanline_callback(), which hands this one the
+/// lines it does not cover.
 void __not_in_flash_func(scanline_callbackfunc)(uint32_t v_scanline, uint32_t active_line, uint32_t *buff)
 {
     int load_line = v_scanline - (MODE_V_TOTAL_LINES - MODE_V_ACTIVE_LINES);
@@ -507,6 +509,69 @@ void __not_in_flash_func(scanline_callbackfunc)(uint32_t v_scanline, uint32_t ac
         }
     }
 }
+
+#if HSTX_ZOOM
+// The magnified window (hstx_setZoom, hstx_zoom.h). While it is on, the video
+// output calls zoom_scanline_callback() instead of scanline_callbackfunc(), so
+// the latter, and every app without HSTX_ZOOM, stays exactly as it was.
+//
+// Only built with HSTX_ZOOM=1, so an app without the zoom carries none of it.
+// The callback runs from SRAM, like scanline_callbackfunc(): it must not wait
+// for flash while the scan-out needs its line.
+
+// The zoom mode, and the window as x/2 | y << 8 | w/2 << 16 | h << 24: one word,
+// so the callback never sees half a window. hstx_zoom_line() refuses a mode
+// and window that do not fit together, for the moment between the stores.
+static volatile uint32_t zoomMode = HSTX_ZOOM_OFF;
+static volatile uint32_t zoomWindow = 0;
+
+/// The scanline callback while a window is magnified. Optimised for size: at
+/// -O3 GCC unrolls and versions the loops of hstx_zoom_line() into twice the
+/// code, for work that takes a fraction of the line time either way.
+static void __attribute__((optimize("Os"))) __not_in_flash_func(zoom_scanline_callback)(uint32_t v_scanline,
+                                                                                   uint32_t active_line,
+                                                                                   uint32_t *buff)
+{
+    const int load_line = v_scanline - (MODE_V_TOTAL_LINES - MODE_V_ACTIVE_LINES);
+    const uint32_t win = zoomWindow;
+    if (load_line >= 0 && load_line < MODE_V_ACTIVE_LINES &&
+#if HSTX_CUSTOM_FRAME_SIZE
+        frameSize == FRAME_SIZE(HRes, VRes) && // the 320x240 layout only
+#endif
+        hstx_zoom_line(load_line, (const uint16_t *)DisplayBuf, HRes, zoomMode, (win & 0xFF) * 2, (win >> 8) & 0xFF,
+                       ((win >> 16) & 0xFF) * 2, win >> 24, buff, enableScanLines, scanlineType))
+    {
+        HSTX_vblank = false;
+        return;
+    }
+    // above or below the window, or in the vertical blank: as usual
+    scanline_callbackfunc(v_scanline, active_line, buff);
+}
+
+bool hstx_setZoom(int mode, int x, int y, int w, int h)
+{
+    if (mode == HSTX_ZOOM_OFF)
+    {
+        video_output_set_scanline_callback(scanline_callbackfunc);
+        zoomMode = HSTX_ZOOM_OFF;
+        return true;
+    }
+    if ((mode != HSTX_ZOOM_3X && mode != HSTX_ZOOM_10_3 && !(HSTX_ZOOM_WITH_5_2 && mode == HSTX_ZOOM_5_2) &&
+         !(HSTX_ZOOM_WITH_15_7 && mode == HSTX_ZOOM_15_7)) ||
+        x < 0 || y < 0 || w <= 0 || h <= 0 || (x & 1) || (w & 1) || x + w > HRes || y + h > VRes ||
+        hstx_zoom_words(mode, w) > HRes || hstx_zoom_lines(mode, h) > MODE_V_ACTIVE_LINES)
+    {
+        video_output_set_scanline_callback(scanline_callbackfunc);
+        zoomMode = HSTX_ZOOM_OFF;
+        return false;
+    }
+    zoomWindow = (uint32_t)(x / 2) | (uint32_t)y << 8 | (uint32_t)(w / 2) << 16 | (uint32_t)h << 24;
+    zoomMode = mode;
+    __dmb();
+    video_output_set_scanline_callback(zoom_scanline_callback);
+    return true;
+}
+#endif
 
 extern volatile uint32_t video_frame_count;
 uint32_t hstx_getframecounter(void)

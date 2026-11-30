@@ -76,6 +76,14 @@ static const char *emuOptionValue(int k, int choice)
     return choice ? "ON" : "OFF";
 }
 
+// The choice in effect, which the settings menu starts from: get() does not
+// change until SAVE hands the edited choice to set()
+static int emuOptionInEffect(int k)
+{
+    const MenuEmulatorOption &o = s_emuOptions[k];
+    return o.get ? o.get() : o.default_choice;
+}
+
 // Which drive the Disk row points at. Unlike the FDS and cassette choices this is a
 // cursor rather than a pending value - LEFT/RIGHT moves it between DSK1..DSKn and A
 // opens that drive's image list - so there is nothing to commit and nothing to reset.
@@ -4178,7 +4186,7 @@ int showSettingsMenu(bool calledFromGame)
     int emuChoice[MENU_MAX_EMULATOR_OPTIONS];
     for (int k = 0; k < s_emuOptionCount; ++k)
     {
-        emuChoice[k] = s_emuOptions[k].get ? s_emuOptions[k].get() : s_emuOptions[k].default_choice;
+        emuChoice[k] = emuOptionInEffect(k);
     }
     int visibleCount = 0;
     // FDS disk swap goes first so it's auto-selected when an FDS game
@@ -5058,6 +5066,11 @@ int showSettingsMenu(bool calledFromGame)
     {
         // Always redraw before reading pad state (requested behavior)
         settingsChanged = (memcmp(&working, &settings, sizeof(settings)) != 0) || workingPsramOff != psramOffInFlash;
+        // the emulator's own settings too (SAVE*), which are not in `working`
+        for (int k = 0; k < s_emuOptionCount && !settingsChanged; ++k)
+        {
+            settingsChanged = emuChoice[k] != emuOptionInEffect(k);
+        }
         redraw();
         DWORD pad;
         RomSelect_PadState(&pad);

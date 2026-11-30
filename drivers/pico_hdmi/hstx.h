@@ -50,6 +50,24 @@ bool hstx_setFrameSize(int width, int height);
 bool hstx_setFrameSizeStretched(int width, int height);
 #endif
 #endif
+#if HSTX_ZOOM
+#include "hstx_zoom.h"
+// A magnified window of the 320x240 framebuffer. Only built with HSTX_ZOOM=1
+// in the app's CMake; the other apps keep the scanline callback as it is. The
+// window, w x h pixels at (x, y) (x and w even), is shown centred on the
+// 640x480 output at 3x3 (HSTX_ZOOM_3X) or every 3 pixels on 10
+// (HSTX_ZOOM_10_3), over the rest of the framebuffer shown as usual: a
+// 160x144 Game Boy picture at 480x432 or 534x480 with the bezel around it.
+// With HSTX_ZOOM_WITH_5_2=1 as well, HSTX_ZOOM_5_2 shows every 2 pixels on 5
+// (width a multiple of 4): a 256x192 Master System picture on the whole screen.
+// With HSTX_ZOOM_WITH_15_7=1, HSTX_ZOOM_15_7 shows every 7 pixels on 15: a
+// 256x224 picture (the Master System's 224-line mode) in the full height.
+// The emulator keeps drawing into the framebuffer as before; nothing is
+// allocated. See hstx_zoom.h. Takes effect at the next output line; the
+// 320x240 layout only (not with hstx_setFrameSize). Returns false, with the
+// zoom off, if the window does not fit. HSTX_ZOOM_OFF switches it off.
+bool hstx_setZoom(int mode, int x, int y, int w, int h);
+#endif
 void hstx_init(bool dviOnly);
 void video_output_core1_run(void);
 void hstx_push_audio_sample(const int left, const int right);
