@@ -139,7 +139,7 @@
 
 ## 25/4/2025
 
-- **New `pico_hdmi` HSTX driver** by [@fliperama86](https://github.com/fliperama86/pico_hdmi) replaces the in-tree HSTX driver used previously.
+- **New `pico_hdmi` HSTX driver** by [fliperama86](https://github.com/fliperama86/pico_hdmi) replaces the in-tree HSTX driver used previously.
   - Several RP2350 board configurations switched from the PicoDVI driver to HSTX: HW_CONFIG 2 (Breadboard / PCB Pico/Pico 2) and HW_CONFIG 5 (Adafruit Metro RP2350). Adafruit Fruit Jam and Murmulator M2 also use the new driver.
   - `pico_hdmi` is embedded as a Git submodule; include path fixed in `CMakeLists.txt`.
   - `HSTX` definition now guarded by `PICO_RP2350` to keep RP2040 builds clean.
@@ -284,7 +284,7 @@
 - improved error handling in build scripts.
 
 ## 20/5/2025
-- Added Custom PCB design for use with Waveshare [RP2040-Zero](https://www.waveshare.com/rp2040-zero.htm) or [RP2350-Zero](https://www.waveshare.com/rp2350-zero.htm) mini development board. The PCB is designed to fit in a 3D-printed case. PCB and Case design by [@DynaMight1124](https://github.com/DynaMight1124)
+- Added Custom PCB design for use with Waveshare [RP2040-Zero](https://www.waveshare.com/rp2040-zero.htm) or [RP2350-Zero](https://www.waveshare.com/rp2350-zero.htm) mini development board. The PCB is designed to fit in a 3D-printed case. PCB and Case design by [DynaMight1124](https://github.com/DynaMight1124)
 - Added new configuration to BoardConfigs.cmake and bld.sh to support the new configuration for this PCB. 
 
 ## 26/4/2025
@@ -293,7 +293,7 @@
 - Support added for Adafruit Metro RP2350 board. See README for more info. No RISCV support yet.
 - Switched to SD card driver pico_fatfs from https://github.com/elehobica/pico_fatfs. This is required for the Adafruit Metro RP2350. Thanks to [elehobica](https://github.com/elehobica/pico_fatfs) for helping making it work for the Pimoroni Pico DV Demo board.
 - Besides FAT32, SD cards can now also be formatted as exFAT.
-- Nes controller PIO code updated by [@ManCloud](https://github.com/ManCloud). This fixes the NES controller issues on the Waveshare RP2040 - PiZero board. [#8](https://github.com/fhoedemakers/pico_shared/issues/8)
+- Nes controller PIO code updated by [ManCloud](https://github.com/ManCloud). This fixes the NES controller issues on the Waveshare RP2040 - PiZero board. [#8](https://github.com/fhoedemakers/pico_shared/issues/8)
 - Board configs are moved to pico_shared.
 
 ## Fixes
