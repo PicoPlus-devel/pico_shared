@@ -77,6 +77,50 @@ if (ENABLE_RTC)
      FF_FS_NORTC=0 # FatFs stamps files with the clock (get_fattime in rtc.c, ffconf.h)
     )
 endif()
+# SPI LCD instead of HDMI (HW_CONFIG 19, BoardConfigs.cmake). drivers/pico_hdmi then builds the
+# LCD back-end (drivers/pico_lcd) behind the same hstx.h API; frens_display.h derives HSTX and
+# FRENS_HDMI from it.
+target_compile_definitions(pico_shared INTERFACE
+ FRENS_LCD=$<BOOL:${FRENS_LCD}>
+)
+if (FRENS_LCD)
+    target_compile_definitions(pico_shared INTERFACE
+     LCD_SPI=${LCD_SPI}
+     LCD_PIN_SCK=${LCD_PIN_SCK}
+     LCD_PIN_MOSI=${LCD_PIN_MOSI}
+     LCD_PIN_MISO=${LCD_PIN_MISO}
+     LCD_PIN_CS=${LCD_PIN_CS}
+     LCD_PIN_DC=${LCD_PIN_DC}
+     LCD_PIN_RST=${LCD_PIN_RST}
+     LCD_PIN_BL=${LCD_PIN_BL}
+     LCD_PIN_HOLD_HIGH=${LCD_PIN_HOLD_HIGH}
+     LCD_SPI_MAX_HZ=${LCD_SPI_MAX_HZ}
+    )
+endif()
+# Console on a USB CDC port of the native USB connector instead of a UART (HW_CONFIG 19). Overrides
+# the app's own pico_enable_stdio_* (this file is added after them). The device stack is started
+# by Frens::setClocksAndStartStdio() and pumped by stdio_usb's background interrupt; the
+# descriptors are pico_shared's own (usb_descriptors.c), so USB drive mode can add the SD card.
+if (FRENS_USB_CDC_STDIO)
+    target_compile_definitions(pico_shared INTERFACE
+     FRENS_USB_CDC_STDIO=1
+     PICO_STDIO_USB_ENABLE_IRQ_BACKGROUND_TASK=1 # off by default when the app links TinyUSB itself
+     PICO_STDIO_USB_ENABLE_TINYUSB_INIT=0
+     PICO_STDIO_USB_USE_DEFAULT_DESCRIPTORS=0
+     PICO_STDIO_USB_ENABLE_RESET_VIA_VENDOR_INTERFACE=0
+     PICO_STDIO_USB_ENABLE_RESET_VIA_BAUD_RATE=0
+     PICO_STDIO_USB_STDOUT_TIMEOUT_US=10000
+    )
+    # Bring-up: -DFRENS_USB_CDC_WAIT_MS=3000 waits up to 3 s at boot for a terminal, so the boot
+    # messages are not lost before the PC has opened the port.
+    if (DEFINED FRENS_USB_CDC_WAIT_MS)
+        target_compile_definitions(pico_shared INTERFACE
+         PICO_STDIO_USB_CONNECT_WAIT_TIMEOUT_MS=${FRENS_USB_CDC_WAIT_MS})
+    endif()
+    pico_enable_stdio_uart(${projectname} 0)
+    pico_enable_stdio_usb(${projectname} 1)
+    target_link_libraries(pico_shared INTERFACE tinyusb_device pico_unique_id)
+endif()
 pico_generate_pio_header(${projectname} ${CMAKE_CURRENT_LIST_DIR}/ws2812.pio)
 target_link_libraries(pico_shared 
                       INTERFACE 

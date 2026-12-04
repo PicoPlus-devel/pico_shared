@@ -84,8 +84,15 @@
 #ifndef FRENS_USB_MSC
 #define FRENS_USB_MSC 0
 #endif
+// The console on a USB CDC port of the native USB connector (BoardConfigs.cmake, HW_CONFIG 19:
+// GPIO 44 is a button there, so no UART). The device stack then runs from boot, pumped by the
+// SDK's stdio_usb in a low-priority interrupt, and USB drive mode adds a mass storage interface
+// by re-enumerating (usb_descriptors.c). Needs PIO USB for the host side.
+#ifndef FRENS_USB_CDC_STDIO
+#define FRENS_USB_CDC_STDIO 0
+#endif
 
-#define CFG_TUD_ENABLED       FRENS_USB_MSC
+#define CFG_TUD_ENABLED       (FRENS_USB_MSC || FRENS_USB_CDC_STDIO)
 #define CFG_TUD_MAX_SPEED     BOARD_TUD_MAX_SPEED
 
 // Enable Host stack, Default is max speed that hardware controller could support with on-chip PHY
@@ -101,6 +108,9 @@
 // runtime (tuh_deinit -> tud_init and back), so it must not be nailed down here.
 #if !CFG_TUH_RPI_PIO_USB && !FRENS_USB_MSC
 #define CFG_TUSB_RHPORT0_MODE OPT_MODE_HOST
+#endif
+#if FRENS_USB_CDC_STDIO && !CFG_TUH_RPI_PIO_USB
+#error "FRENS_USB_CDC_STDIO needs the USB host on PIO USB: the native port is the console"
 #endif
 
 /* USB DMA on some MCUs can only access a specific SRAM region with restriction on alignment.
@@ -127,7 +137,15 @@
 #endif
 
 //------------- CLASS -------------//
-#if FRENS_USB_MSC
+#if FRENS_USB_CDC_STDIO
+// The console, and the SD card while USB drive mode is on.
+#define CFG_TUD_CDC              1
+#define CFG_TUD_MSC              FRENS_USB_MSC
+#define CFG_TUD_CDC_RX_BUFSIZE   256
+#define CFG_TUD_CDC_TX_BUFSIZE   1024
+#define CFG_TUD_CDC_EP_BUFSIZE   64
+#define CFG_TUD_MSC_EP_BUFSIZE   512
+#elif FRENS_USB_MSC
 // USB drive mode is a mass storage device and nothing else. CDC has to be off:
 // it was harmless while CFG_TUD_ENABLED was 0, but with the device stack live
 // it would add a second interface to the configuration descriptor.

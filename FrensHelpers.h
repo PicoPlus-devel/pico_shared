@@ -1,11 +1,7 @@
 
 #ifndef FRENSHELPERS
 #define FRENSHELPERS
-#if GPIOHSTXD0 && GPIOHSTXD1 && GPIOHSTXD2 && GPIOHSTXCK && PICO_RP2350
-#define HSTX 1
-#else
-#define HSTX 0
-#endif
+#include "frens_display.h" // HSTX, FRENS_LCD, FRENS_HDMI
 #define FRAMEBUFFERISPOSSIBLE ( !HSTX && PICO_RP2350 )
 #include <string>
 #include <algorithm>

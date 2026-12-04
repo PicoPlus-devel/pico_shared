@@ -801,6 +801,75 @@ elseif ( HW_CONFIG EQUAL 18 )
 # NES Zapper, pico-infonesPlus only. Inert in the other emulators.
     set(ZAPPER_D3 26 CACHE STRING "NES Zapper light-sensor GPIO (-1 = absent)")
     set(ZAPPER_D4 27 CACHE STRING "NES Zapper trigger GPIO (-1 = absent)")
+elseif ( HW_CONFIG EQUAL 19 )
+    # --------------------------------------------------------------------
+    # Adafruit Fruit Jam with the Adafruit Fruit Jam Touch Deck 2.8" (product 6562, Rev A or B).
+    # The Deck replaces HDMI: an ILI9341 320x240 SPI LCD with a TSC2007 resistive touch
+    # controller and two buttons. Everything else is the Fruit Jam of HW_CONFIG 8.
+    #   LCD     : SPI1 SCK 30, MOSI 31, MISO 28 (shared with the ESP32-C6, whose CS is GPIO 46
+    #             and is held high), CS 6, DC 7, RESET 41, backlight 10. No TE pin: frames are
+    #             timed against the panel's scan line read back over MISO (drivers/ili9341).
+    #   Touch   : TSC2007 at 0x48 on i2c0 20/21 (shared with the DAC, Wii pad and RTC), PENIRQ 42;
+    #             not used.
+    #   Buttons : GPIO 43/44 (Rev B) or GPIO 9/8 (Rev A, shared with the ESP32-C6's UART); not used.
+    # Rev B wires a button to GPIO 44, HW_CONFIG 8's UART TX, so the console runs over USB CDC on
+    # the USB-C port.
+    # The two USB-A ports stay USB hosts on PIO USB.
+    # --------------------------------------------------------------------
+    set(DVICONFIG "dviConfig_AdafruitFruitJam" CACHE STRING
+    "Select a default pin configuration from common_dvi_pin_configs.h")
+    set(LED_GPIO_PIN "0" CACHE STRING "Select the GPIO pin for LED")   # Adafruit fruitjam onboard LED
+    set(SD_CS "39" CACHE STRING "Specify the Chip Select GPIO pin for the SD card")
+    set(SD_SCK "34" CACHE STRING "Specify de Clock GPIO pin for the SD card")
+    set(SD_MOSI "35" CACHE STRING "Select the Master Out Slave In GPIO pin for the SD card")
+    set(SD_MISO "36" CACHE STRING "Select the Master In Slave Out GPIO pin for the SD card")
+    set(SD_SPI "spi0" CACHE STRING "Select the SPI bus for SD card")
+    # No NES/SNES pad ports: GPIO 6/7 are the LCD's CS and DC.
+    set(NES_CLK "-1" CACHE STRING "Select the Clock GPIO pin for NES controller")
+    set(NES_DATA "-1" CACHE STRING "Select the Data GPIO pin for NES controller")
+    set(NES_LAT "-1" CACHE STRING "Select the Latch GPIO pin for NES controller")
+    set(NES_PIO "pio1" CACHE STRING "Select the PIO for NES controller")
+    set(NES_CLK_1 "-1" CACHE STRING "Select the Clock GPIO pin for second NES controller")
+    set(NES_DATA_1 "-1" CACHE STRING "Select the Data GPIO pin for second NES controller")
+    set(NES_LAT_1 "-1" CACHE STRING "Select the Latch GPIO pin for second NES controller")
+    set(NES_PIO_1 "pio1" CACHE STRING "Select the PIO for second NES controller")
+    set(WII_SDA "20" CACHE STRING "Select the SDA GPIO pin for Wii Classic controller")
+    set(WII_SCL "21" CACHE STRING "Select the SCL GPIO pin for Wii Classic controller")
+    set(WIIPAD_I2C "i2c0" CACHE STRING "Select the I2C bus for Wii Classic controller")
+    set(WIIPAD_DELAYED_START 1 CACHE BOOL "Set to 1 to enable delayed start for Wii Classic controller")
+    set(UART_ENABLED 0 CACHE STRING "Enable UART output") # console over USB CDC instead
+    set(USE_I2S_AUDIO "PICO_AUDIO_I2S_DRIVER_TLV320" CACHE STRING "Enable external audio output")
+    set(PICO_AUDIO_I2S_DATA_PIN 24 CACHE STRING "Select the GPIO pin for I2S data")
+    set(PICO_AUDIO_I2S_CLOCK_PIN_BASE 26 CACHE STRING "Select the GPIO pin for I2S clock")
+    set(PICO_AUDIO_I2S_PIO 1 CACHE STRING "Select the PIO for I2S audio output")
+    set(PICO_AUDIO_I2S_CLOCK_PINS_SWAPPED 0 CACHE STRING "Set to 1 if the I2S clock pins are swapped")
+    set(PICO_AUDIO_I2S_RESET_PIN 22 CACHE STRING "Select the GPIO pin for I2S reset")
+    set(PICO_AUDIO_I2S_INTERRUPT_PIN 23 CACHE STRING "Select the GPIO pin for I2S interrupt")
+    set(PICO_AUDIO_I2S_INTERRUPT_IS_BUTTON 0 CACHE STRING "Set to 1 if the I2S interrupt pin is a button")
+    set(PICO_BOARD "adafruit_fruit_jam")    # $PICO_SDK_PATH/src/boards/include/boards/adafruit_fruit_jam.h (PIO USB D+ 1)
+    set(ENABLE_PIO_USB 1 CACHE BOOL "Enable PIO USB support")
+    set(PIO_USB_USE_PIO 2 CACHE BOOL "Select the PIO used for PIO-USB")
+    set(PIO_DP_PLUS_PIN -1 CACHE STRING "PIO USB DP pin.")
+    set(PIO_USB_VBUSEN_PIN 11 CACHE STRING "PIO USB host 5V enable pin")
+    set(ENABLE_VU_METER 1 CACHE BOOL "Enable VU meter (fruitjam NeoPixel leds)")
+    set(ENABLE_RTC 1 CACHE BOOL "DS3231 real-time clock (Adafruit DS3231 Precision RTC FeatherWing)")
+    set(RTC_I2C "i2c0" CACHE STRING "Select the I2C bus for the real-time clock")
+    set(RTC_SDA "20" CACHE STRING "Select the SDA GPIO pin for the real-time clock")
+    set(RTC_SCL "21" CACHE STRING "Select the SCL GPIO pin for the real-time clock")
+    # LCD (drivers/ili9341 through the drivers/pico_lcd display backend)
+    set(FRENS_LCD 1 CACHE BOOL "SPI LCD instead of HDMI (drivers/pico_lcd)")
+    set(LCD_SPI "spi1" CACHE STRING "SPI bus of the LCD")
+    set(LCD_PIN_SCK 30 CACHE STRING "LCD SPI clock")
+    set(LCD_PIN_MOSI 31 CACHE STRING "LCD SPI MOSI")
+    set(LCD_PIN_MISO 28 CACHE STRING "LCD SPI MISO (scan line read-back)")
+    set(LCD_PIN_CS 6 CACHE STRING "LCD chip select")
+    set(LCD_PIN_DC 7 CACHE STRING "LCD data/command")
+    set(LCD_PIN_RST 41 CACHE STRING "LCD reset (-1 = none)")
+    set(LCD_PIN_BL 10 CACHE STRING "LCD backlight (-1 = none)")
+    set(LCD_PIN_HOLD_HIGH 46 CACHE STRING "Chip select of another device on the LCD's SPI bus, held high (-1 = none)")
+    set(LCD_SPI_MAX_HZ 64000000 CACHE STRING "Highest LCD SPI write clock")
+    # Console on the native USB port (USB CDC); USB drive mode becomes a CDC + mass storage device.
+    set(FRENS_USB_CDC_STDIO 1 CACHE BOOL "stdio over USB CDC on the native USB port")
 endif ( )
 if ( NOT DEFINED FLASH_RESERVED_TOP )
     set(FLASH_RESERVED_TOP 0 CACHE STRING "Bytes at the end of flash that ROMs must not overwrite")
@@ -863,6 +932,16 @@ endif()
 if ( NOT DEFINED WIIPAD_DELAYED_START )
     set(WIIPAD_DELAYED_START 0 CACHE BOOL "Set to 1 to enable delayed start for Wii Classic controller")
 endif()
+# SPI LCD instead of HDMI (HW_CONFIG 19). Off on every other board.
+if ( NOT DEFINED FRENS_LCD )
+    set(FRENS_LCD 0 CACHE BOOL "SPI LCD instead of HDMI (drivers/pico_lcd)")
+endif()
+if ( NOT DEFINED FRENS_USB_CDC_STDIO )
+    set(FRENS_USB_CDC_STDIO 0 CACHE BOOL "stdio over USB CDC on the native USB port")
+endif()
+if ( FRENS_LCD AND NOT PICO_PLATFORM MATCHES "rp2350" )
+    message(FATAL_ERROR "FRENS_LCD needs an RP2350 (use -2)")
+endif()
 # --------------------------------------------------------------------
 message("Hardware configuration: ${HW_CONFIG}")
 message("Pico SDK board type   : ${PICO_BOARD}")
@@ -914,12 +993,20 @@ if ( NOT GPIOHSTXD0 EQUAL 0 )
     message("HSTX D2+ pin           : ${GPIOHSTXD2}")
     message("HSTX CK+ pin           : ${GPIOHSTXCK}")
     message("HSTX Inverted         : ${GPIOHSTXINVERTED}")
+elseif ( FRENS_LCD )
+    message("Using an SPI LCD for display output (drivers/pico_lcd)")
+    message("LCD SPI               : ${LCD_SPI} SCK ${LCD_PIN_SCK} MOSI ${LCD_PIN_MOSI} MISO ${LCD_PIN_MISO}")
+    message("LCD CS / DC / RST / BL: ${LCD_PIN_CS} / ${LCD_PIN_DC} / ${LCD_PIN_RST} / ${LCD_PIN_BL}")
+    message("LCD SPI max clock     : ${LCD_SPI_MAX_HZ}")
 else()
     if ( FORCE_DVI EQUAL 0)
         message("HSTX is not enabled, using default display output.")
     else()
         message("DVI output is forced, HSTX ignored.")
     endif()
+endif()
+if ( FRENS_USB_CDC_STDIO )
+    message("Console               : USB CDC on the native USB port")
 endif()
 if ( DEFINED PICO_DEFAULT_UART_TX_PIN )
     message("Default UART TX pin   : ${PICO_DEFAULT_UART_TX_PIN}")

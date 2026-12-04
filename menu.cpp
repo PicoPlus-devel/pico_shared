@@ -512,7 +512,7 @@ void RomSelect_PadState(DWORD *pdwPad1, bool ignorepushed = false)
     // SELECT no longer changes colors directly; it opens the options menu in the main loop.
     if ( p1 & SELECT )
     {
-#if HSTX
+#if FRENS_HDMI // SELECT + A puts the HDMI output in DVI mode; nothing to switch on an LCD
        //printf("SELECT pressed, opening options menu\n");
        if (pushed & A){
            
@@ -931,7 +931,9 @@ inline void showhdmilabel()
 {
     short fgcolor = settingsActive ? CBLACK : settings.fgcolor;
     short bgcolor = settingsActive ? CWHITE : settings.bgcolor;
-#if HSTX
+#if FRENS_LCD
+    putText(SCREEN_COLS - 4, 0, "LCD", fgcolor, bgcolor);
+#elif HSTX
     if (video_output_get_dvi_mode())
     {
         putText(SCREEN_COLS - 4, 0, "DVI", fgcolor, bgcolor);
@@ -4379,6 +4381,13 @@ int showSettingsMenu(bool calledFromGame)
             }
             continue;
         }
+#if FRENS_LCD
+        // Nothing to choose on an LCD (settings.cpp applyDisplayConstraints): no HDMI signal,
+        // scanlines or overscan, and the DAC is the only sound output.
+        if (i == MOPT_SCREENMODE || i == MOPT_SCANLINES || i == MOPT_SCANLINE_TYPE || i == MOPT_DISPLAY_MODE ||
+            i == MOPT_EXTERNAL_AUDIO || i == MOPT_MENU_OVERSCAN)
+            continue;
+#endif
         if (i == MOPT_SPRITE_LIMIT) continue;  // already handled above
         if (i == MOPT_RECENT_GAMES) continue;  // already handled above
         if (i == MOPT_MENU_OVERSCAN) continue; // listed with the menu colors, below
@@ -4417,7 +4426,7 @@ int showSettingsMenu(bool calledFromGame)
         // Overscan in menu goes right after the menu colors: it is appended at the end
         // of the enum, but it belongs with them. Forced visible for the same reason as
         // MOPT_RECENT_GAMES above; only -1 hides it.
-        if (i == MOPT_FONT_BACK_COLOR && g_settings_visibility[MOPT_MENU_OVERSCAN] >= 0)
+        if (i == MOPT_FONT_BACK_COLOR && g_settings_visibility[MOPT_MENU_OVERSCAN] >= 0 && !FRENS_LCD)
         {
             visibleIndices[visibleCount++] = MOPT_MENU_OVERSCAN;
         }

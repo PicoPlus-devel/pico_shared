@@ -27,6 +27,9 @@
 #if !HSTX
 #error "flashstore needs HSTX video output (its copy uses the HSTX framebuffer)"
 #endif
+#if FRENS_LCD
+#include "lcd_video_ext.h"
+#endif
 
 #ifndef FRENS_FLASH_STORE_TEST
 #define FRENS_FLASH_STORE_TEST 0
@@ -221,6 +224,10 @@ namespace FlashStore
     static constexpr int ROW_BYTES = 320 * 2;
     static constexpr uint32_t MIN_WINDOW_2 = 24 * 1024; // the window a second stream must leave
 
+#if FRENS_LCD
+    // The LCD back-end shows BLANK_ROW in their place through its row map instead.
+    static int16_t bandRows[240];
+#else
     static void __not_in_flash_func(bandScanline)(uint32_t v_scanline, uint32_t active_line, uint32_t *buff)
     {
         const int top = MODE_V_TOTAL_LINES - MODE_V_ACTIVE_LINES;
@@ -233,6 +240,7 @@ namespace FlashStore
         }
         scanline_callbackfunc(v_scanline, active_line, buff);
     }
+#endif
 
     // The buffers of a copy, carved from free regions: best fit for each, the
     // window from the largest piece left.
@@ -286,7 +294,13 @@ namespace FlashStore
 
         // the buffers: the framebuffer's free rows, and what the port lends
         uint8_t *fb = (uint8_t *)hstx_getlineFromFramebuffer(0);
+#if FRENS_LCD
+        for (int row = 0; row < 240; row++)
+            bandRows[row] = (int16_t)((row < FREE_TOP_ROWS || row >= FREE_BOTTOM_FROM) ? BLANK_ROW : row);
+        lcd_video_set_rowmap_sync(bandRows); // returns once no send reads those rows any more
+#else
         video_output_set_scanline_callback(bandScanline);
+#endif
         Carver c;
         c.add(fb, FREE_TOP_ROWS * ROW_BYTES);
         c.add(fb + FREE_BOTTOM_FROM * ROW_BYTES, (240 - FREE_BOTTOM_FROM) * ROW_BYTES);
@@ -324,7 +338,11 @@ namespace FlashStore
         for (int row = 0; row < 240; row++)
             if (row < FREE_TOP_ROWS || row >= FREE_BOTTOM_FROM)
                 memcpy(fb + row * ROW_BYTES, fb + BLANK_ROW * ROW_BYTES, ROW_BYTES);
+#if FRENS_LCD
+        lcd_video_set_rowmap_sync(nullptr);
+#else
         video_output_set_scanline_callback(scanline_callbackfunc);
+#endif
         Frens::flashProgressEnd(r == FS_OK);
         printf("Copy %s: %lu ms, window %lu bytes, %d stream(s), %lu KB inflated\n", r == FS_OK ? "done" : "FAILED",
                (unsigned long)((Frens::time_us() - t0) / 1000), (unsigned long)win.size, work.stream.nslots,

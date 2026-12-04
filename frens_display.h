@@ -1,0 +1,34 @@
+// Display back-end selection, shared by FrensHelpers.h and anything that must know which
+// display a build drives without pulling in all of FrensHelpers.h.
+//
+//   HSTX       1 = the RP2350 RGB555 framebuffer API of drivers/pico_hdmi/hstx.h:
+//                  hstx_getframebuffer(), hstx_getlineFromFramebuffer(), hstx_paceFrame(), ...
+//              0 = PicoDVI (pico_lib/dvi) line-by-line output, RGB444.
+//   FRENS_LCD  1 = that API is implemented by drivers/pico_lcd on an SPI LCD (HW_CONFIG 19).
+//   FRENS_HDMI 1 = that API drives a real HDMI/DVI signal through the HSTX peripheral.
+//
+// Rule for code that tests these:
+//   - About the framebuffer API (where pixels go, RGB555, .555 assets): test HSTX.
+//   - About the HDMI signal itself (DVI mode, PLL_USB / clk_hstx, monitor lock, scan lines,
+//     beam position, HDMI audio data islands): test FRENS_HDMI.
+#ifndef FRENS_DISPLAY_H
+#define FRENS_DISPLAY_H
+
+#ifndef FRENS_LCD
+#define FRENS_LCD 0
+#endif
+
+#if FRENS_LCD
+#if !PICO_RP2350
+#error "FRENS_LCD needs an RP2350"
+#endif
+#define HSTX 1
+#elif GPIOHSTXD0 && GPIOHSTXD1 && GPIOHSTXD2 && GPIOHSTXCK && PICO_RP2350
+#define HSTX 1
+#else
+#define HSTX 0
+#endif
+
+#define FRENS_HDMI (HSTX && !FRENS_LCD)
+
+#endif

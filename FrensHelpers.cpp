@@ -2100,9 +2100,11 @@ const char *storage_get_flash_manufacturer_name(uint8_t manufacturerId)
             progress_bar_draw_status("Done", FP_COL_TEXT, FP_COL_BG);
             progress_bar_draw(1, 1, FP_COL_FILL, FP_COL_BG, FP_COL_TEXT);
             uint64_t until = time_us_64() + FP_DONE_MIN_US;
+#if FRENS_HDMI // an LCD shows the screen at once
             if (flashProgressVideoStartUs != 0 &&
                 until < flashProgressVideoStartUs + FP_MONITOR_LOCK_US)
                 until = flashProgressVideoStartUs + FP_MONITOR_LOCK_US;
+#endif
             sleep_until(from_us_since_boot(until));
         }
         flashProgressFill(0);
@@ -2566,7 +2568,7 @@ const char *storage_get_flash_manufacturer_name(uint8_t manufacturerId)
     // mode.
     bool usbDeviceClockAcquire()
     {
-#if HSTX
+#if FRENS_HDMI
         if (!pllUsbTakenForHstx || usbClockBorrowed)
         {
             return true; // PLL_USB is already at 48 MHz
@@ -2605,7 +2607,7 @@ const char *storage_get_flash_manufacturer_name(uint8_t manufacturerId)
     // back onto it, restoring the low-jitter TMDS clock the emulator wants.
     void usbDeviceClockRelease()
     {
-#if HSTX
+#if FRENS_HDMI
         if (!usbClockBorrowed)
         {
             return;
@@ -2718,8 +2720,9 @@ const char *storage_get_flash_manufacturer_name(uint8_t manufacturerId)
         //    HSTX from PLL_USB, so the built-in USB port has no 48 MHz.
         //    initAll() then does not start a USB host on it, and USB drive
         //    mode borrows PLL_USB back (usbDeviceClockAcquire()).
-        bool hstx_ok;
         const uint32_t sys_hz = cpuFreqKHz * 1000;
+#if FRENS_HDMI
+        bool hstx_ok;
         const uint32_t target_hstx_hz = 126000000u;
         const uint32_t hstx_div = sys_hz / target_hstx_hz;
         const bool usbOnPllSys = (sys_hz % USB_CLK_HZ) == 0 && sys_hz / USB_CLK_HZ <= 16;
@@ -2761,6 +2764,7 @@ const char *storage_get_flash_manufacturer_name(uint8_t manufacturerId)
                                       target_hstx_hz,
                                       target_hstx_hz);
         }
+#endif // FRENS_HDMI: an LCD (FRENS_LCD) has no HSTX clock, and PLL_USB keeps its 48 MHz for USB
         // Keep clk_peri sourced from PLL_SYS at sys_hz. Re-routing clk_peri
         // during clock init (which an earlier revision did) caused a boot
         // loop. Peripheral drivers read clock_get_hz(clk_peri) for their own
@@ -2772,9 +2776,20 @@ const char *storage_get_flash_manufacturer_name(uint8_t manufacturerId)
                         sys_hz);
 #endif
 
+#if FRENS_USB_CDC_STDIO
+        // The console is a USB CDC port on the native connector (tusb_config.h). The device stack
+        // must be up before stdio_init_all(): stdio_usb then pumps it from a low-priority
+        // interrupt, on this core, for the rest of the run.
+        {
+            tusb_rhport_init_t dev_init = {
+                .role = TUSB_ROLE_DEVICE,
+                .speed = TUSB_SPEED_AUTO};
+            tusb_init(BOARD_TUD_RHPORT, &dev_init);
+        }
+#endif
         stdio_init_all();
         sleep_ms(50); // wait for UART to settle
-#if HSTX
+#if FRENS_HDMI
         if (!hstx_ok)
         {
             printf("HSTX clock configure failed\n");

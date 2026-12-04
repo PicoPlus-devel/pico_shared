@@ -266,7 +266,8 @@ void __not_in_flash_func(audio_i2s_enqueue_sample)(uint32_t sample32)
 	}
 }
 
-int audio_i2s_get_freebuffer_size()
+// In RAM: the LCD back-end's hstx_di_queue_get_level() calls it from core1.
+int __not_in_flash_func(audio_i2s_get_freebuffer_size)()
 {
 	return (read_index - write_index - 1) & AUDIO_RING_MASK;
 }
