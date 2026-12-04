@@ -44,6 +44,9 @@
 #if HSTX
 #include "progress_bar.h"
 #endif
+#if FRENS_LCD
+#include "lcd_video_ext.h"
+#endif
 
 // Pico W devices use a GPIO on the WIFI chip for the LED,
 // so when building for Pico W, CYW43_WL_GPIO_LED_PIN will be defined
@@ -1012,6 +1015,12 @@ const char *storage_get_flash_manufacturer_name(uint8_t manufacturerId)
 #if !HSTX
         dvi_->setScanLine(scanLine);
 #else
+#if FRENS_LCD
+        // The LCD's own settings (settings.lcd): what the 8:7 switch below shows, and whether a
+        // game that presents its frames (display_sync.h) gets tear-free sends.
+        lcd_video_set_wide(settings.lcd.view == (uint8_t)LcdView::FULL_WIDTH ? LCD_WIDE_FULL : LCD_WIDE_8_7);
+        lcd_video_set_tear_free(settings.lcd.tearFree);
+#endif
         hstx_setScanLines(scanLine ? 1 : 0);
         hstx_setAspectRatio87(scaleMode8_7_ ? 1 : 0);
         hstx_setScanLineType(settings.scanlineType);
@@ -1019,8 +1028,27 @@ const char *storage_get_flash_manufacturer_name(uint8_t manufacturerId)
         return scaleMode8_7_;
     }
 
+#if FRENS_LCD
+    // True when the app offers 8:7 screen modes, i.e. it draws a 256 pixel wide picture: only
+    // then do the LCD's views differ.
+    bool lcdViewsOffered()
+    {
+        return g_available_screen_modes &&
+               (g_available_screen_modes[(int)ScreenMode::SCANLINE_8_7] || g_available_screen_modes[(int)ScreenMode::NOSCANLINE_8_7]);
+    }
+#endif
+
     bool screenMode(int incr)
     {
+#if FRENS_LCD
+        // On the LCD the hotkey steps through its own views (settings.lcd.view), which the
+        // settings file keeps; the screen mode follows from the view (settings.cpp).
+        if (!lcdViewsOffered())
+            return Frens::applyScreenMode(settings.screenMode);
+        constexpr int kViews = (int)LcdView::COUNT;
+        settings.lcd.view = (uint8_t)((settings.lcd.view + kViews + (incr < 0 ? -1 : 1)) % kViews);
+        settings.screenMode = settings.lcd.view == (uint8_t)LcdView::ORIGINAL ? ScreenMode::NOSCANLINE_1_1 : ScreenMode::NOSCANLINE_8_7;
+#else
         constexpr int kModeCount = 4;
         int current = static_cast<int>(settings.screenMode);
         int attempts = 0;
@@ -1038,6 +1066,7 @@ const char *storage_get_flash_manufacturer_name(uint8_t manufacturerId)
         }
 
         settings.screenMode = static_cast<ScreenMode>(current);
+#endif
         bool scaleMode8_7_ = Frens::applyScreenMode(settings.screenMode);
         FrensSettings::savesettings();
         return scaleMode8_7_;

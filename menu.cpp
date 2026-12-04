@@ -4382,12 +4382,24 @@ int showSettingsMenu(bool calledFromGame)
             continue;
         }
 #if FRENS_LCD
+        // Tear-free display takes the place of Scanlines, right under Screen Mode: it is appended
+        // at the end of the enum, but it is a display option. Apps that present their frames
+        // (display_sync.h) make it visible.
+        if (i == MOPT_SCANLINES && g_settings_visibility[MOPT_TEAR_FREE] > 0)
+        {
+            visibleIndices[visibleCount++] = MOPT_TEAR_FREE;
+        }
         // Nothing to choose on an LCD (settings.cpp applyDisplayConstraints): no HDMI signal,
-        // scanlines or overscan, and the DAC is the only sound output.
-        if (i == MOPT_SCREENMODE || i == MOPT_SCANLINES || i == MOPT_SCANLINE_TYPE || i == MOPT_DISPLAY_MODE ||
-            i == MOPT_EXTERNAL_AUDIO || i == MOPT_MENU_OVERSCAN)
-            continue;
+        // scanlines or overscan, and the DAC is the only sound output. Screen Mode offers the
+        // LCD's own views, for apps with 8:7 modes. Only the option itself is left out: the
+        // entries listed after it (Tate mode and the palette after Scanline Type) stay.
+        const bool lcdHidden = (i == MOPT_SCREENMODE && !Frens::lcdViewsOffered()) || i == MOPT_SCANLINES ||
+                               i == MOPT_SCANLINE_TYPE || i == MOPT_DISPLAY_MODE || i == MOPT_EXTERNAL_AUDIO ||
+                               i == MOPT_MENU_OVERSCAN;
+#else
+        const bool lcdHidden = false;
 #endif
+        if (i == MOPT_TEAR_FREE) continue;      // LCD only, listed under Screen Mode above
         if (i == MOPT_SPRITE_LIMIT) continue;  // already handled above
         if (i == MOPT_RECENT_GAMES) continue;  // already handled above
         if (i == MOPT_MENU_OVERSCAN) continue; // listed with the menu colors, below
@@ -4416,7 +4428,7 @@ int showSettingsMenu(bool calledFromGame)
         // because loading a cartridge resets every drive. In-game only.
         if (i == MOPT_DISK && !calledFromGame) continue;
         // -1 is always hidden
-        if (g_settings_visibility[i] >= 0 && !overclockHidden)
+        if (g_settings_visibility[i] >= 0 && !overclockHidden && !lcdHidden)
         {
             if (g_settings_visibility[i] || (i == MenuSettingsIndex::MOPT_EXIT_GAME || i == MenuSettingsIndex::MOPT_SAVE_RESTORE_STATE || i == MenuSettingsIndex::MOPT_RESET_GAME) && calledFromGame)
             {
@@ -4431,7 +4443,7 @@ int showSettingsMenu(bool calledFromGame)
             visibleIndices[visibleCount++] = MOPT_MENU_OVERSCAN;
         }
         // Tate mode goes right under Scanline Type, whether or not that one is shown
-        // (PicoDVI builds hide it): it is appended at the end of the enum, but it is a
+        // (PicoDVI and LCD builds hide it): it is appended at the end of the enum, but it is a
         // display option. Only vertical arcade games show it.
         if (i == MOPT_SCANLINE_TYPE && g_settings_visibility[MOPT_TATE_MODE] > 0)
         {
@@ -4689,6 +4701,21 @@ int showSettingsMenu(bool calledFromGame)
             case MenuSettingsIndex::MOPT_SCREENMODE:
             {
                 label = "Screen Mode";
+#if FRENS_LCD
+                // The LCD's own views (settings.lcd.view) in place of the HDMI modes
+                switch (working.lcd.view)
+                {
+                case (uint8_t)LcdView::ASPECT_8_7:
+                    value = "8:7";
+                    break;
+                case (uint8_t)LcdView::FULL_WIDTH:
+                    value = "FULL WIDTH";
+                    break;
+                default:
+                    value = "ORIGINAL";
+                    break;
+                }
+#else
                 switch (working.screenMode)
                 {
                 case ScreenMode::SCANLINE_1_1:
@@ -4712,6 +4739,7 @@ int showSettingsMenu(bool calledFromGame)
                 {
                     value = "None"; // fallback when all disabled
                 }
+#endif
                 break;
             }
             case MenuSettingsIndex::MOPT_SCANLINES:
@@ -4909,6 +4937,12 @@ int showSettingsMenu(bool calledFromGame)
             {
                 label = "Frame Skip";
                 value = working.flags.frameSkip ? "ON" : "OFF";
+                break;
+            }
+            case MenuSettingsIndex::MOPT_TEAR_FREE:
+            {
+                label = "Tear-free Display";
+                value = working.lcd.tearFree ? "ON" : "OFF";
                 break;
             }
             case MenuSettingsIndex::MOPT_RAPID_FIRE_ON_A:
@@ -5205,7 +5239,12 @@ int showSettingsMenu(bool calledFromGame)
             }
             else
             {
-                putText(0, helpRowScreen, g_settings_descriptions[helpOpt], CBLACK, CWHITE);
+                const char *d = g_settings_descriptions[helpOpt];
+#if FRENS_LCD
+                if (helpOpt == MOPT_SCREENMODE)
+                    d = "How the game picture fills the screen"; // the LCD's views, no scanlines
+#endif
+                putText(0, helpRowScreen, d, CBLACK, CWHITE);
             }
         }
         else
@@ -5488,6 +5527,12 @@ int showSettingsMenu(bool calledFromGame)
                     }
                     case MOPT_SCREENMODE:
                     {
+#if FRENS_LCD
+                        // The LCD's own views; the screen mode follows (settings.cpp)
+                        constexpr int kViews = (int)LcdView::COUNT;
+                        working.lcd.view = (uint8_t)((working.lcd.view + kViews + (right ? 1 : -1)) % kViews);
+                        working.screenMode = working.lcd.view == (uint8_t)LcdView::ORIGINAL ? ScreenMode::NOSCANLINE_1_1 : ScreenMode::NOSCANLINE_8_7;
+#else
                         // Filter cycling: skip unavailable modes using enumeration order (0..3)
                         int cur = static_cast<int>(working.screenMode);
                         // Count available modes
@@ -5525,6 +5570,12 @@ int showSettingsMenu(bool calledFromGame)
                         }
                         if (working.screenMode == ScreenMode::SCANLINE_8_7)
                             working.scanlineType = (uint8_t)ScanlineType::SIMPLE;
+#endif
+                        break;
+                    }
+                    case MOPT_TEAR_FREE:
+                    {
+                        working.lcd.tearFree = !working.lcd.tearFree;
                         break;
                     }
                     case MOPT_SCANLINES:

@@ -8,6 +8,7 @@
 #include <string.h>
 
 #include "hardware/i2c.h"
+#include "i2c_xfer_guard.h"
 #include "pico/error.h"
 #include "pico/stdlib.h"
 
@@ -28,19 +29,21 @@
 
 static int read_regs_once(uint8_t reg, uint8_t *buf, size_t n)
 {
-    /* Set the register pointer, then read with a repeated start. */
+    /* Set the register pointer, then read with a repeated start. Both halves
+     * are one transaction, so the USB console stays held off for both
+     * (i2c_xfer_guard.h). */
+    bool g = i2c_xfer_guard_begin();
     int r = i2c_write_timeout_us(RTC_I2C, DS3231_ADDR, &reg, 1, true, XFER_TIMEOUT_US);
-    if (r < 0) {
-        return r;
+    if (r == 1) {
+        r = i2c_read_timeout_us(RTC_I2C, DS3231_ADDR, buf, n, false, XFER_TIMEOUT_US);
+        i2c_xfer_guard_end(g);
+        if (r < 0) {
+            return r;
+        }
+        return (size_t)r == n ? PICO_OK : PICO_ERROR_IO;
     }
-    if (r != 1) {
-        return PICO_ERROR_IO;
-    }
-    r = i2c_read_timeout_us(RTC_I2C, DS3231_ADDR, buf, n, false, XFER_TIMEOUT_US);
-    if (r < 0) {
-        return r;
-    }
-    return (size_t)r == n ? PICO_OK : PICO_ERROR_IO;
+    i2c_xfer_guard_end(g);
+    return r < 0 ? r : PICO_ERROR_IO;
 }
 
 static int write_regs_once(uint8_t reg, const uint8_t *buf, size_t n)
@@ -48,7 +51,9 @@ static int write_regs_once(uint8_t reg, const uint8_t *buf, size_t n)
     uint8_t tx[1 + NUM_REGS];
     tx[0] = reg;
     memcpy(&tx[1], buf, n);
+    bool g = i2c_xfer_guard_begin();
     int r = i2c_write_timeout_us(RTC_I2C, DS3231_ADDR, tx, n + 1, false, XFER_TIMEOUT_US);
+    i2c_xfer_guard_end(g);
     if (r < 0) {
         return r;
     }
@@ -140,7 +145,9 @@ int ds3231_probe(void)
         if (attempt) {
             busy_wait_us(XFER_RETRY_US);
         }
+        bool g = i2c_xfer_guard_begin();
         r = i2c_write_timeout_us(RTC_I2C, DS3231_ADDR, &reg, 1, false, XFER_TIMEOUT_US);
+        i2c_xfer_guard_end(g);
         busy_wait_us(XFER_GAP_US);
         if (r == 1) {
             return PICO_OK;

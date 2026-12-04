@@ -110,6 +110,10 @@ if (FRENS_USB_CDC_STDIO)
      PICO_STDIO_USB_ENABLE_RESET_VIA_VENDOR_INTERFACE=0
      PICO_STDIO_USB_ENABLE_RESET_VIA_BAUD_RATE=0
      PICO_STDIO_USB_STDOUT_TIMEOUT_US=10000
+     # The interrupt tud_task() runs in: SPARE_IRQ_5, the one the SDK would pick itself. Named
+     # here so i2c_xfer_guard.h can hold it off during I2C transfers (drive mode's SD reads run in
+     # it and outlast the transfers' timeouts).
+     PICO_STDIO_USB_LOW_PRIORITY_IRQ=51
     )
     # Bring-up: -DFRENS_USB_CDC_WAIT_MS=3000 waits up to 3 s at boot for a terminal, so the boot
     # messages are not lost before the PC has opened the port.

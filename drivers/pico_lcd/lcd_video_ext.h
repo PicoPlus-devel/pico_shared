@@ -25,6 +25,20 @@ typedef enum
 } lcd_fit_t;
 void lcd_video_set_fit(lcd_fit_t fit);
 
+// What hstx_setAspectRatio87(1) shows of a 320x240 framebuffer with a 256 pixel wide picture in
+// columns 32..287 (NES, SNES).
+typedef enum
+{
+    LCD_WIDE_8_7 = 0, // columns 34..285 across 288 pixels, as HDMI's 8:7 modes show them
+    LCD_WIDE_FULL = 1, // columns 32..287 across the whole width
+} lcd_wide_t;
+void lcd_video_set_wide(lcd_wide_t wide);
+
+// On: display_sync_begin() switches the panel to on-demand sends, so an app that presents its
+// frames waits for them and cannot tear. Off (the default): the panel stays on continuous sends
+// and the app never waits.
+void lcd_video_set_tear_free(bool on);
+
 // Show framebuffer row rowmap[r] in place of row r (-1: black); NULL: every row as it is.
 // Returns once no send reads the old mapping. The array must stay valid while in use.
 void lcd_video_set_rowmap_sync(const int16_t *rowmap);

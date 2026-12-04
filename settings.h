@@ -8,6 +8,16 @@
 extern struct settings settings;
 #define SETTINGS_VERSION 115
 
+// settings.lcd.view: how an LCD shows a game whose picture is 256 pixels wide (the apps that offer
+// 8:7 screen modes). The menus are always shown 1:1.
+enum class LcdView
+{
+    ORIGINAL,   // 1:1, square pixels, with the side borders
+    ASPECT_8_7, // 288 pixels wide, as HDMI's 8:7 modes show it
+    FULL_WIDTH, // 320 pixels wide, the whole screen
+    COUNT,
+};
+
 struct settings
 {
     unsigned short version = SETTINGS_VERSION; // version of settings structure
@@ -22,6 +32,18 @@ struct settings
     char currentDir[FF_MAX_LFN];
     int8_t fruitjamVolumeLevel; // Volume level for Fruit Jam internal speaker in db
     uint8_t scanlineType;
+    // The display options of an LCD (FRENS_LCD builds; other builds keep them as the file has
+    // them). This byte used to be the padding in front of flags, which the code always left at 0,
+    // so the file keeps its size and version and an older file reads as Original, tear-free off.
+    struct
+    {
+        uint8_t view : 2;        // LcdView: how the game picture fills the screen
+        uint8_t tearFree : 1;    // 1 = games that present their frames (display_sync.h) wait for
+                                 // the screen, so the picture cannot tear but they run slower;
+                                 // 0 = the screen is refreshed continuously (SNES: 60 fps instead
+                                 // of 40 with frame skip off, no tearing seen on the Touch Deck)
+        uint8_t reserved : 5;    // spare bits; reset to 0
+    } lcd;
     // 32-bit bitfield container: keeps the bits packed into a single storage
     // unit so adding new flags doesn't change layout per-bit. 16 bits used,
     // 16 spare. Bumping SETTINGS_VERSION above invalidates older saved files
@@ -56,6 +78,9 @@ struct settings
     } flags; // 31 bits used + 1 reserved = full 32-bit container
 
 };
+// The settings file is this struct byte for byte. A change of its size must come with a
+// SETTINGS_VERSION bump (and an update of this check).
+static_assert(sizeof(struct settings) == 280, "settings layout changed: bump SETTINGS_VERSION");
 namespace FrensSettings
 {
    

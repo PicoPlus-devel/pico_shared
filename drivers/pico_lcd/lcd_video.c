@@ -69,6 +69,7 @@ static volatile bool frameStretch;                         // hstx_setFrameSizeS
 static const int16_t *rowmap;
 static lcd_fit_t fit = LCD_FIT_AUTO;
 static bool ar87;
+static lcd_wide_t wide = LCD_WIDE_8_7;
 
 // ---- the hstx.h / video_output.h state ----
 volatile bool HSTX_vblank = false;
@@ -97,6 +98,14 @@ static void compute_view(lcd_source_t *s, lcd_rect_t *d)
     s->rowmap = rowmap;
     if (ar87 && w == 320 && h == 240 && !frameStretch)
     {
+        if (wide == LCD_WIDE_FULL)
+        {
+            // the 256 columns of the picture across the whole width
+            s->base = FRAMEBUFFER + 32 * 2;
+            s->w = 256;
+            *d = (lcd_rect_t){0, 0, 320, 240};
+            return;
+        }
         // 8:7 pixels: columns 34..285 across 288 of the 320, as HDMI shows them across 576 of 640
         s->base = FRAMEBUFFER + 34 * 2;
         s->w = 252;
@@ -153,6 +162,15 @@ void lcd_video_set_fit(lcd_fit_t f)
     apply_view(false);
 }
 
+void lcd_video_set_wide(lcd_wide_t w)
+{
+    if (wide == w)
+        return;
+    wide = w;
+    if (ar87)
+        apply_view(false);
+}
+
 void lcd_video_set_rowmap_sync(const int16_t *map)
 {
     rowmap = map;
@@ -200,12 +218,15 @@ void lcd_video_present(const lcd_rect_t *fb_rect)
 
 // ---- display_sync.h ----
 static lcd_rect_t sync_rect;
-static bool sync_on;
+static bool sync_wanted;      // the app is between display_sync_begin() and display_sync_end()
+static bool tear_free;        // lcd_video_set_tear_free()
+static bool sync_on;          // on-demand sends in effect: sync_wanted && tear_free
 
 void display_sync_begin(int x, int y, int w, int h)
 {
     sync_rect = (lcd_rect_t){(int16_t)x, (int16_t)y, (int16_t)w, (int16_t)h};
-    if (!panel_up)
+    sync_wanted = true;
+    if (!panel_up || !tear_free)
         return;
     if (!sync_on)
     {
@@ -218,10 +239,27 @@ void display_sync_begin(int x, int y, int w, int h)
 
 void display_sync_end(void)
 {
+    sync_wanted = false;
     if (!sync_on)
         return;
     sync_on = false;
     lcd_scan_set_mode(LCD_SCAN_CONTINUOUS);
+}
+
+void lcd_video_set_tear_free(bool on)
+{
+    if (tear_free == on)
+        return;
+    tear_free = on;
+    if (!on && sync_on)
+    {
+        sync_on = false;
+        lcd_scan_set_mode(LCD_SCAN_CONTINUOUS);
+    }
+    else if (on && sync_wanted)
+    {
+        display_sync_begin(sync_rect.x, sync_rect.y, sync_rect.w, sync_rect.h);
+    }
 }
 
 void display_present(void)

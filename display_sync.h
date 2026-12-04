@@ -16,8 +16,10 @@
 //                                    // overtake the send
 //   display_sync_end();              // back to continuous sends, e.g. for a menu
 //
-// A rectangle that does not change for 100 ms is sent again anyway. On any other display these
-// calls do nothing and cost nothing.
+// A rectangle that does not change for 100 ms is sent again anyway. With the Tear-free display
+// setting off (the default, lcd_video_set_tear_free), the panel stays on continuous sends: present does
+// nothing and the framebuffer is never busy. On any other display these calls do nothing and cost
+// nothing.
 #pragma once
 #include <stdbool.h>
 #include "frens_display.h"

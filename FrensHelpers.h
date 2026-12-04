@@ -167,6 +167,11 @@ namespace Frens
     bool isBuiltinUsbDisabled();
     bool applyScreenMode(ScreenMode screenMode_);
     bool screenMode(int incr);
+#if FRENS_LCD
+    // True when the app offers 8:7 screen modes: the LCD then offers its own views
+    // (settings.lcd.view) in their place.
+    bool lcdViewsOffered();
+#endif
     // Flashes the rom named in ROMINFOFILE into the xip flash region, unless
     // the image already there is that same rom (see recentgames.h). Only called
     // on boards without PSRAM. The declaration used to be missing swapbytes,

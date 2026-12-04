@@ -50,6 +50,7 @@ enum MenuSettingsIndex {
     MOPT_TATE_MODE,       // Vertical arcade games: upright picture or tate for a turned monitor. Listed under Scanline Type, see menu.cpp
     MOPT_DISABLE_PSRAM,   // Testing aid: run as a board without PSRAM. Reboots to apply; 2 offers it in-game as well, see menu.cpp
     MOPT_DATE_TIME,       // Set the real-time clock (FRENS_RTC boards with the chip fitted). Rom browser only, see menu.cpp
+    MOPT_TEAR_FREE,       // LCD (FRENS_LCD) only: tear-free display for apps that present their frames (display_sync.h). Listed under Screen Mode, see menu.cpp
     MOPT_COUNT
 };
 // Short description (max 40 chars) for each option. Use designated initializers
@@ -96,6 +97,7 @@ const char* const g_settings_descriptions[MOPT_COUNT] = {
     [MOPT_TATE_MODE]                 = "Picture for a monitor turned on its side",
     [MOPT_DISABLE_PSRAM]             = "Test: run without PSRAM (reboots)",
     [MOPT_DATE_TIME]                 = "Set the date and time of the clock",
+    [MOPT_TEAR_FREE]                 = "On: no tearing, but games can run slower",
 };
 
 extern const int8_t *g_settings_visibility; // Visibility configuration for options menu
