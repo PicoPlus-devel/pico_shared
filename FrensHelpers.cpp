@@ -1074,7 +1074,8 @@ const char *storage_get_flash_manufacturer_name(uint8_t manufacturerId)
 
     void toggleScanLines()
     {
-#if !HSTX
+#if !HSTX || FRENS_LCD
+        // PicoDVI keeps scanlines in the screen mode (Frens::screenMode); an LCD has none.
 #else
         switch (settings.screenMode)
         {

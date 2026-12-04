@@ -4,6 +4,8 @@
 // code written for the HDMI framebuffer runs unchanged: the persistent 320x240 RGB555
 // framebuffer, hstx_setFrameSize(), the 60 Hz frame counter and vblank flag, the vsync
 // callback, the core1 background task and hstx_push_audio_sample() (to the I2S DAC).
+// hstx_setZoom() shows the window with the shape it has on HDMI at half the size, centred, with
+// black around it.
 //
 // By default the framebuffer is sent to the panel continuously. Code that knows when its frame
 // is complete can switch to on-demand sends for tear-free output: see display_sync.h.

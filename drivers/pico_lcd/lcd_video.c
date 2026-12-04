@@ -70,6 +70,11 @@ static const int16_t *rowmap;
 static lcd_fit_t fit = LCD_FIT_AUTO;
 static bool ar87;
 static lcd_wide_t wide = LCD_WIDE_8_7;
+#if HSTX_ZOOM
+static int zoom_mode = HSTX_ZOOM_OFF; // hstx_setZoom()
+static lcd_rect_t zoom_win;           // the window in the framebuffer
+static int16_t zoom_w, zoom_h;        // its size on the screen
+#endif
 
 // ---- the hstx.h / video_output.h state ----
 volatile bool HSTX_vblank = false;
@@ -96,6 +101,19 @@ static void compute_view(lcd_source_t *s, lcd_rect_t *d)
     s->fmt = LCD_FMT_RGB555;
     s->lut = NULL;
     s->rowmap = rowmap;
+#if HSTX_ZOOM
+    // Only the magnified window is shown, centred, with black around it: HDMI shows the rest of
+    // the framebuffer there, which the LCD cannot put beside a scaled picture. Not while a
+    // rowmap is in use (flashstore.cpp): that keeps the normal layout.
+    if (zoom_mode != HSTX_ZOOM_OFF && w == 320 && h == 240 && !frameStretch && !rowmap)
+    {
+        s->base = FRAMEBUFFER + ((int)zoom_win.y * 320 + zoom_win.x) * 2;
+        s->w = (uint16_t)zoom_win.w;
+        s->h = (uint16_t)zoom_win.h;
+        *d = (lcd_rect_t){(int16_t)((320 - zoom_w) / 2), (int16_t)((240 - zoom_h) / 2), zoom_w, zoom_h};
+        return;
+    }
+#endif
     if (ar87 && w == 320 && h == 240 && !frameStretch)
     {
         if (wide == LCD_WIDE_FULL)
@@ -182,8 +200,11 @@ lcd_rect_t lcd_video_fb_to_screen(int x, int y, int w, int h)
     lcd_source_t s;
     lcd_rect_t d;
     compute_view(&s, &d);
-    const int x0 = (int)(((const uint8_t *)s.base - FRAMEBUFFER) / 2) % (s.stride ? s.stride : 1);
-    x -= x0;
+    // where the view starts in the framebuffer
+    const int off = (int)(((const uint8_t *)s.base - FRAMEBUFFER) / 2);
+    const int stride = s.stride ? s.stride : 1;
+    x -= off % stride;
+    y -= off / stride;
     int ax = d.x + x * d.w / s.w;
     int bx = d.x + ((x + w) * d.w + s.w - 1) / s.w;
     int ay = d.y + y * d.h / s.h;
@@ -338,14 +359,30 @@ bool hstx_setFrameSizeStretched(int width, int height)
 #endif
 
 #if HSTX_ZOOM
+// The window gets the shape it has on HDMI's 640x480, at half the size: hstx_zoom_words() is the
+// width there in pixel pairs, which is the width here in pixels. So 3x is 1.5x (160x144 at
+// 240x216), 10/3 is 5/3 (267x240), 5/2 is 5/4 (256x192 on the whole screen) and 15/7 is 15/14
+// (256x224 at 274x240). The same windows are accepted as on HDMI, so an app sees the same answers.
 bool hstx_setZoom(int mode, int x, int y, int w, int h)
 {
-    // Not on the LCD: the caller keeps the whole picture.
-    (void)x;
-    (void)y;
-    (void)w;
-    (void)h;
-    return mode == HSTX_ZOOM_OFF;
+    const bool known = mode == HSTX_ZOOM_3X || mode == HSTX_ZOOM_10_3 || (HSTX_ZOOM_WITH_5_2 && mode == HSTX_ZOOM_5_2) ||
+                       (HSTX_ZOOM_WITH_15_7 && mode == HSTX_ZOOM_15_7);
+    if (mode == HSTX_ZOOM_OFF || !known || x < 0 || y < 0 || w <= 0 || h <= 0 || (x & 1) || (w & 1) || x + w > 320 ||
+        y + h > 240 || hstx_zoom_words((uint32_t)mode, (uint32_t)w) > 320 || hstx_zoom_lines((uint32_t)mode, (uint32_t)h) > 480)
+    {
+        if (zoom_mode != HSTX_ZOOM_OFF)
+        {
+            zoom_mode = HSTX_ZOOM_OFF;
+            apply_view(false);
+        }
+        return mode == HSTX_ZOOM_OFF;
+    }
+    zoom_win = (lcd_rect_t){(int16_t)x, (int16_t)y, (int16_t)w, (int16_t)h};
+    zoom_w = (int16_t)hstx_zoom_words((uint32_t)mode, (uint32_t)w);
+    zoom_h = (int16_t)(hstx_zoom_lines((uint32_t)mode, (uint32_t)h) / 2);
+    zoom_mode = mode;
+    apply_view(false);
+    return true;
 }
 #endif
 
