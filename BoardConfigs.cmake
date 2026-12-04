@@ -349,6 +349,14 @@ elseif ( HW_CONFIG EQUAL 8 )
         set(GPIOHSTXINVERTED 1 CACHE STRING "Set to 1 if HSTX pins are inverted: D- = D+ - 1, not inverted (default): D- = D+ + 1")
    endif()
    set(ENABLE_VU_METER 1 CACHE BOOL "Enable VU meter (fruitjam NeoPixel leds)")
+   # Optional DS3231 real-time clock (Adafruit DS3231 Precision RTC FeatherWing), wired to the
+   # STEMMA QT / I2C pins. It shares i2c0 with the TLV320 DAC (0x18) and the Wii pad (0x52); the
+   # DS3231 answers at 0x68. Detected at boot: a board without it behaves as before.
+   # Turn it off with -DENABLE_RTC=0.
+   set(ENABLE_RTC 1 CACHE BOOL "DS3231 real-time clock (Adafruit DS3231 Precision RTC FeatherWing)")
+   set(RTC_I2C "i2c0" CACHE STRING "Select the I2C bus for the real-time clock")
+   set(RTC_SDA "20" CACHE STRING "Select the SDA GPIO pin for the real-time clock")
+   set(RTC_SCL "21" CACHE STRING "Select the SCL GPIO pin for the real-time clock")
    # Override default UART settings used for printf debugging on the Adafruit Fruit Jam board.
    # By default, the following UART configuration is set in:
    #   $PICO_SDK_PATH/src/boards/include/boards/adafruit_fruit_jam.h
@@ -807,6 +815,17 @@ endif()
 # --------------------------------------------------------------------
 if (NOT DEFINED ENABLE_VU_METER)
     set(ENABLE_VU_METER 0 CACHE BOOL "Enable VU meter (fruitjam NeoPixel leds)")
+endif()
+# DS3231 real-time clock on I2C (rtc.h, drivers/ds3231). Off unless a board block turns it on.
+# Note for a new board: the clock must have its bus to itself during a transfer. Boards with
+# PICO_AUDIO_I2S_INTERRUPT_IS_BUTTON=1 do I2C in the DAC button interrupt, which can cut in.
+if (NOT DEFINED ENABLE_RTC)
+    set(ENABLE_RTC 0 CACHE BOOL "DS3231 real-time clock (Adafruit DS3231 Precision RTC FeatherWing)")
+endif()
+if (NOT DEFINED RTC_I2C)
+    set(RTC_I2C "i2c0" CACHE STRING "Select the I2C bus for the real-time clock")
+    set(RTC_SDA "-1" CACHE STRING "Select the SDA GPIO pin for the real-time clock")
+    set(RTC_SCL "-1" CACHE STRING "Select the SCL GPIO pin for the real-time clock")
 endif()
 if ( NOT DEFINED PICO_AUDIO_I2S_INTERRUPT_PIN )
     set(PICO_AUDIO_I2S_INTERRUPT_PIN -1 CACHE STRING "Select the GPIO pin for I2S interrupt")

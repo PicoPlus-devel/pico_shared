@@ -21,6 +21,8 @@ soundrecorder.cpp
 samplesound.c
 wavplayer.cpp
 pwm_audio.c
+# Real-time clock. Compiles to nothing unless BoardConfigs.cmake sets ENABLE_RTC.
+rtc.c
 pio_usb_frame.c
 FlashParams.cpp
 # USB drive mode. Both compile to nothing unless the top-level CMakeLists
@@ -32,6 +34,7 @@ usb_descriptors.c
 add_subdirectory(drivers/pico_fatfs)
 add_subdirectory(drivers/i2c_bus_recovery)
 add_subdirectory(drivers/tlv320dac3100)
+add_subdirectory(drivers/ds3231)
 
 option(USE_PICO_EXTRAS_I2S "Use the pico-extras based I2S audio driver instead of the custom one" OFF)
 if (USE_PICO_EXTRAS_I2S)
@@ -64,7 +67,16 @@ target_compile_definitions(pico_shared INTERFACE
  PWM_AUDIO_PIN_L=${PWM_AUDIO_PIN_L} # PWM audio jack, -1 = none (pwm_audio.h)
  PWM_AUDIO_PIN_R=${PWM_AUDIO_PIN_R}
  PWM_AUDIO_SMPS_PIN=${PWM_AUDIO_SMPS_PIN}
+ FRENS_RTC=$<BOOL:${ENABLE_RTC}> # DS3231 real-time clock (rtc.h, BoardConfigs.cmake)
 )
+if (ENABLE_RTC)
+    target_compile_definitions(pico_shared INTERFACE
+     RTC_I2C=${RTC_I2C}
+     RTC_PIN_SDA=${RTC_SDA}
+     RTC_PIN_SCL=${RTC_SCL}
+     FF_FS_NORTC=0 # FatFs stamps files with the clock (get_fattime in rtc.c, ffconf.h)
+    )
+endif()
 pico_generate_pio_header(${projectname} ${CMAKE_CURRENT_LIST_DIR}/ws2812.pio)
 target_link_libraries(pico_shared 
                       INTERFACE 
@@ -72,6 +84,7 @@ target_link_libraries(pico_shared
                       pico_fatfs
                       pico_audio_i2s
                       i2c_bus_recovery
+                      ds3231
                       lwmem
                       #pico_hstx 
                       #pico_audio_mcp4822 

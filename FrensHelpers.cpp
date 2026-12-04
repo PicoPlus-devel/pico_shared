@@ -40,6 +40,7 @@
 #include "gamepad.h"
 #endif
 #include "pwm_audio.h"
+#include "rtc.h"
 #if HSTX
 #include "progress_bar.h"
 #endif
@@ -2310,6 +2311,7 @@ const char *storage_get_flash_manufacturer_name(uint8_t manufacturerId)
         // TODO: DMA chan 1-3 are used for PIO0, chan 4-7 for PIO1, Assuming PIO1 is used for audio.
         EXT_AUDIO_SETUP(USE_I2S_AUDIO, DVIAUDIOFREQ, GetUnUsedDMAChan(4)); // Initialize external audio if needed
         pwm_audio_init(DVIAUDIOFREQ);                                      // PWM audio jack, if the board has one
+        frens_rtc_init();                                                  // Real-time clock, if fitted: sets time(). After the DAC: shares its I2C bus
         srand(get_rand_32());                                              // Seed the random number generator with a random value
 #if ENABLE_VU_METER
         initializeNeoPixelStrip();
