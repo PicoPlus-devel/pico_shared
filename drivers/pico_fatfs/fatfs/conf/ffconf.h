@@ -254,7 +254,11 @@
 /  Note that enabling exFAT discards ANSI C (C89) compatibility. */
 
 
+/* Overridable: boards with a real-time clock (ENABLE_RTC in BoardConfigs.cmake)
+/  build with -DFF_FS_NORTC=0; rtc.c then supplies get_fattime(). */
+#ifndef FF_FS_NORTC
 #define FF_FS_NORTC		1
+#endif
 #define FF_NORTC_MON	1
 #define FF_NORTC_MDAY	1
 #define FF_NORTC_YEAR	2025

@@ -19,6 +19,7 @@
 #include "wiipad.h"
 #include "menu_settings.h"
 #include "usb_msc.h"
+#include "rtc.h"
 
 #include "font_8x8.h"
 #include "settings.h"
@@ -835,6 +836,21 @@ void DrawScreen(int selectedRow, int w = 0, int h = 0, uint16_t *imagebuffer = n
         if (EXT_AUDIO_DACERROR())
         {
             putText(1, ENDROW + 3, "Dac Initialization Failed", CRED, CWHITE);
+        }
+        else
+        {
+            // The board's real-time clock, when it has one that is set (rtc.h): bottom
+            // left, under A:Open, in the 15 columns before SELECT:Settings. Redrawn every
+            // frame from the system clock, so it ticks; no I2C.
+            time_t now = frens_rtc_now();
+            if (now)
+            {
+                struct tm t;
+                frens_rtc_to_tm(now, &t);
+                snprintf(s, sizeof(s), "%s %02d/%02d %02d:%02d", frens_rtc_wday_name(t.tm_wday),
+                         t.tm_mday, t.tm_mon + 1, t.tm_hour, t.tm_min);
+                putText(1, ENDROW + 3, s, settings.fgcolor, settings.bgcolor);
+            }
         }
         putText(SCREEN_COLS / 2 - strlen(spaces) / 2, SCREEN_ROWS - 1, spaces, settings.bgcolor, settings.bgcolor);
         if ( connectedGamePadShortName[0] != nullptr && connectedGamePadShortName[1] != nullptr)
@@ -3698,6 +3714,149 @@ static int menuPickFromList(const char *title, const char *const *items, int n, 
     }
 }
 
+#if FRENS_RTC
+// The Date & time row's editor, opened with A from the settings menu (rom browser only).
+// Five fields, DD/MM/YYYY HH:MM: LEFT/RIGHT picks one, UP/DOWN changes it (held: repeats),
+// A writes the clock with the seconds at 0, B leaves it untouched. Until the first change
+// the fields follow the running clock, and A without a change keeps a valid clock as it
+// is, so opening the screen and leaving it never sets the clock back.
+//
+// Each field gets its own putText at a fixed column: putText collapses runs of spaces.
+// Kept out of line for the same stack reason as cassetteMenuOverlay() below.
+__attribute__((noinline)) static void showDateTimeEditor()
+{
+    enum { F_DAY, F_MONTH, F_YEAR, F_HOUR, F_MIN, F_COUNT };
+    static const uint8_t fieldCol[F_COUNT] = {0, 3, 6, 11, 14}; // within "DD/MM/YYYY HH:MM"
+    static const char *const dayNames[7] = {"Sunday", "Monday", "Tuesday", "Wednesday",
+                                            "Thursday", "Friday", "Saturday"};
+    struct tm t;
+    bool edited = false;
+    int field = F_DAY;
+    DWORD pad;
+    char buf[MAX_SCREEN_COLS + 1];
+
+    time_t now = frens_rtc_now();
+    if (now)
+    {
+        frens_rtc_to_tm(now, &t);
+    }
+    else
+    {
+        // Not set yet: start from the day this was built, which is closer than any fixed date.
+        static const char months[] = "JanFebMarAprMayJunJulAugSepOctNovDec";
+        const char *d = __DATE__; // "Dec  3 2026"
+        memset(&t, 0, sizeof(t));
+        for (int i = 0; i < 12; i++)
+        {
+            if (strncmp(months + i * 3, d, 3) == 0)
+            {
+                t.tm_mon = i;
+                break;
+            }
+        }
+        t.tm_mday = (d[4] == ' ' ? 0 : (d[4] - '0') * 10) + (d[5] - '0');
+        t.tm_year = (d[7] - '0') * 1000 + (d[8] - '0') * 100 + (d[9] - '0') * 10 + (d[10] - '0') - 1900;
+    }
+    waitForNoButtonPress();
+
+    while (true)
+    {
+        if (!edited && (now = frens_rtc_now()) != 0)
+        {
+            frens_rtc_to_tm(now, &t);
+        }
+        const int year = t.tm_year + 1900;
+        const int vals[F_COUNT] = {t.tm_mday, t.tm_mon + 1, year, t.tm_hour, t.tm_min};
+
+        ClearScreen(settings.bgcolor);
+        const char *title = "Set date and time";
+        putText(centerColClamped(strlen(title)), 2, title, settings.fgcolor, settings.bgcolor);
+
+        const int x0 = centerColClamped(16);
+        const int row = SCREEN_ROWS / 2 - 4;
+        putText(x0 + 2, row, "/", settings.fgcolor, settings.bgcolor);
+        putText(x0 + 5, row, "/", settings.fgcolor, settings.bgcolor);
+        putText(x0 + 13, row, ":", settings.fgcolor, settings.bgcolor);
+        for (int f = 0; f < F_COUNT; f++)
+        {
+            snprintf(buf, sizeof(buf), f == F_YEAR ? "%04d" : "%02d", vals[f]);
+            if (f == field) putText(x0 + fieldCol[f], row, buf, settings.bgcolor, settings.fgcolor);
+            else            putText(x0 + fieldCol[f], row, buf, settings.fgcolor, settings.bgcolor);
+        }
+        // The weekday follows from the date; recomputed so it tracks every change.
+        struct tm wd;
+        frens_rtc_to_tm(frens_rtc_from_tm(&t), &wd);
+        const char *dayName = dayNames[wd.tm_wday];
+        putText(centerColClamped(strlen(dayName)), row + 2, dayName, settings.fgcolor, settings.bgcolor);
+        if (!frens_rtc_valid())
+        {
+            const char *notSet = "The clock is not set.";
+            putText(centerColClamped(strlen(notSet)), row + 5, notSet, settings.fgcolor, settings.bgcolor);
+        }
+
+        const char *keys = "LEFT/RIGHT:Field__UP/DOWN:Change";
+        putText(centerColClamped(strlen(keys)), SCREEN_ROWS - 5, keys, settings.fgcolor, settings.bgcolor);
+        getButtonLabels(buttonLabel1, buttonLabel2);
+        snprintf(buf, sizeof(buf), "%s:Save__%s:Cancel", buttonLabel1, buttonLabel2);
+        putText(centerColClamped(strlen(buf)), SCREEN_ROWS - 3, buf, settings.fgcolor, settings.bgcolor);
+
+        drawAllLines(-1);
+        RomSelect_PadState(&pad);
+        Menu_LoadFrame();
+
+        if (pad & LEFT)
+        {
+            field = (field + F_COUNT - 1) % F_COUNT;
+        }
+        else if (pad & RIGHT)
+        {
+            field = (field + 1) % F_COUNT;
+        }
+        else if (pad & (UP | DOWN))
+        {
+            const int step = (pad & UP) ? 1 : -1;
+            edited = true;
+            t.tm_sec = 0;
+            switch (field)
+            {
+            case F_DAY:
+            {
+                int n = frens_rtc_days_in_month(year, t.tm_mon + 1);
+                t.tm_mday = (t.tm_mday - 1 + step + n) % n + 1;
+                break;
+            }
+            case F_MONTH: t.tm_mon = (t.tm_mon + step + 12) % 12; break;
+            case F_YEAR:  t.tm_year = 2000 + (year - 2000 + step + 100) % 100 - 1900; break;
+            case F_HOUR:  t.tm_hour = (t.tm_hour + step + 24) % 24; break;
+            case F_MIN:   t.tm_min = (t.tm_min + step + 60) % 60; break;
+            }
+            // 31 January -> February: keep the day inside the month.
+            int n = frens_rtc_days_in_month(t.tm_year + 1900, t.tm_mon + 1);
+            if (t.tm_mday > n) t.tm_mday = n;
+        }
+        else if (pad & A)
+        {
+            waitForNoButtonPress();
+            if (!edited && frens_rtc_valid())
+            {
+                return; // nothing changed: keep the seconds the clock already has
+            }
+            t.tm_sec = 0;
+            if (!frens_rtc_set(&t))
+            {
+                showMessageBox("Setting the clock failed.", CRED);
+            }
+            return;
+        }
+        else if (pad & B)
+        {
+            waitForNoButtonPress();
+            return;
+        }
+    }
+}
+#endif // FRENS_RTC
+
 // The Cassette row's list, opened with A from the settings menu. The deck has two things
 // to choose - which tape and what to do with it - and they go in one list: the tapes on
 // the card, then the actions that have no tape to point at.
@@ -4232,6 +4391,7 @@ int showSettingsMenu(bool calledFromGame)
         if (i == MOPT_CONTROLLER_TEST) continue;
         if (i == MOPT_ENTER_BOOTSEL_MODE) continue;
         if (i == MOPT_USB_DRIVE_MODE) continue;
+        if (i == MOPT_DATE_TIME) continue;      // listed in the fixed tail, below
         // Overclock is reachable only from the file-browser menu — applying it
         // mid-game would reboot the box and drop unsaved emulator state. An
         // emulator without a file browser (an arcade game) can offer it in-game
@@ -4286,12 +4446,23 @@ int showSettingsMenu(bool calledFromGame)
     {
         visibleIndices[visibleCount++] = MOPT_DISABLE_PSRAM;
     }
-    // Fixed tail of the list: Controller test, Enter BOOTSEL mode, USB drive
+    // Fixed tail of the list: Date & time, Controller test, Enter BOOTSEL mode, USB drive
     // mode. Their order cannot come from the loop above because the enum in
     // menu_settings.h is append-only - every emulator sizes its
     // g_settings_visibility_* array [MOPT_COUNT] with a positional initializer
     // list, so renumbering MOPT_* values would silently shift their settings.
     // Appending here keeps the enum untouched and pins the display order.
+#if FRENS_RTC
+    // Date & time sets the board's real-time clock. Rom browser only: a running game may
+    // be counting its cartridge clock from the board's (S-RTC), and moving the board's
+    // clock under it would make the game's clock jump. Shown only when the chip answered
+    // at boot, so a board without one looks as before. Forced visible like
+    // MOPT_RECENT_GAMES above; only -1 hides it.
+    if (!calledFromGame && frens_rtc_present() && g_settings_visibility[MOPT_DATE_TIME] >= 0)
+    {
+        visibleIndices[visibleCount++] = MOPT_DATE_TIME;
+    }
+#endif
     if (g_settings_visibility[MOPT_CONTROLLER_TEST] > 0)
     {
         visibleIndices[visibleCount++] = MOPT_CONTROLLER_TEST;
@@ -4471,6 +4642,27 @@ int showSettingsMenu(bool calledFromGame)
             {
                 label = "USB drive mode";
                 value = "";
+                break;
+            }
+            case MenuSettingsIndex::MOPT_DATE_TIME:
+            {
+                // Read from the system clock on every redraw, so the row ticks; no I2C.
+                static char dateTimeBuf[24];
+                label = "Date & time";
+                time_t now = frens_rtc_now();
+                if (now)
+                {
+                    struct tm t;
+                    frens_rtc_to_tm(now, &t);
+                    snprintf(dateTimeBuf, sizeof(dateTimeBuf), "%s %02d/%02d/%04d %02d:%02d",
+                             frens_rtc_wday_name(t.tm_wday), t.tm_mday, t.tm_mon + 1,
+                             t.tm_year + 1900, t.tm_hour, t.tm_min);
+                    value = dateTimeBuf;
+                }
+                else
+                {
+                    value = "Not set";
+                }
                 break;
             }
             case MenuSettingsIndex::MOPT_REBOOT_TO_LOADER:
@@ -4959,7 +5151,8 @@ int showSettingsMenu(bool calledFromGame)
                 curOpt == MOPT_RESET_GAME ||
                 curOpt == MOPT_CONTROLLER_TEST ||
                 curOpt == MOPT_RECENT_GAMES ||
-                curOpt == MOPT_USB_DRIVE_MODE)
+                curOpt == MOPT_USB_DRIVE_MODE ||
+                curOpt == MOPT_DATE_TIME)
             {
                 snprintf(line, sizeof(line), "UP/DOWN: Move, %s: select", buttonLabel1);
             }
@@ -5165,7 +5358,7 @@ int showSettingsMenu(bool calledFromGame)
                         firstVisibleOption = selectedOptionIndex - optionWindowSize + 1; // scroll down
                 }
             }
-            else if (pad & LEFT || pad & RIGHT || ((pad & A) && (optIndex == MOPT_EXIT_GAME || optIndex == MOPT_SAVE_RESTORE_STATE || optIndex == MOPT_ENTER_BOOTSEL_MODE || optIndex == MOPT_REBOOT_TO_LOADER || optIndex == MOPT_RESET_GAME || optIndex == MOPT_FDS_DISK_SWAP || optIndex == MOPT_CASSETTE || optIndex == MOPT_DISK || optIndex == MOPT_CONTROLLER_TEST || optIndex == MOPT_RECENT_GAMES || optIndex == MOPT_USB_DRIVE_MODE)))
+            else if (pad & LEFT || pad & RIGHT || ((pad & A) && (optIndex == MOPT_EXIT_GAME || optIndex == MOPT_SAVE_RESTORE_STATE || optIndex == MOPT_ENTER_BOOTSEL_MODE || optIndex == MOPT_REBOOT_TO_LOADER || optIndex == MOPT_RESET_GAME || optIndex == MOPT_FDS_DISK_SWAP || optIndex == MOPT_CASSETTE || optIndex == MOPT_DISK || optIndex == MOPT_CONTROLLER_TEST || optIndex == MOPT_RECENT_GAMES || optIndex == MOPT_USB_DRIVE_MODE || optIndex == MOPT_DATE_TIME)))
             {
                 // LEFT/RIGHT on the action row cycles sub-selection
                 if (onActionRow && (pad & (LEFT | RIGHT)))
@@ -5222,6 +5415,21 @@ int showSettingsMenu(bool calledFromGame)
                             startFrames = -1; // re-seed idle counter: frames spent in the
                                               // test screen must not trip the screensaver
                         }
+                        break;
+                    }
+                    case MOPT_DATE_TIME:
+                    {
+#if FRENS_RTC
+                        // LEFT/RIGHT also reach this case via the OR-list above;
+                        // only A opens the editor. Rom browser only - see the
+                        // visibleIndices gate at the top of this function.
+                        if (pad & A)
+                        {
+                            showDateTimeEditor();
+                            startFrames = -1; // re-seed idle counter: frames spent in the
+                                              // editor must not trip the screensaver
+                        }
+#endif
                         break;
                     }
                     case MOPT_USB_DRIVE_MODE:
