@@ -48,14 +48,20 @@ static lcd_rect_t present_rect;
 static volatile lcd_scan_mode_t mode = LCD_SCAN_CONTINUOUS;
 
 // ---- the view in use (engine only) ----
-static uint32_t view_seq;
+// volatile: lcd_scan_set_view_sync waits on core0 until the engine (core1) adopts the view
+static volatile uint32_t view_seq;
 static lcd_source_t vs;
 static lcd_rect_t vd;     // where the source goes, clipped to the screen
 static bool v_identity;   // 1:1, 16-bit pixels, no row map: the fast transposer applies
+static bool v_rowblend;   // columns 1:1, rows fewer than the source's, blended: tp8b applies
+static bool v_blend;      // rows or columns fewer than the source's: blended (pq, rq)
+static bool v_by;         // rows fewer than the source's, blended (rq)
 static bool flip_x;
 static bool need_clear;   // the next send covers the whole screen (black outside vd)
 static int16_t pmap[ILI9341_WIDTH];  // per x in vd: source column
 static int16_t rmap[ILI9341_HEIGHT]; // per y in vd: source row, -1 black
+static uint8_t pq[ILI9341_WIDTH];    // per x in vd: weight of source column pmap + 1, in eighths
+static uint8_t rq[ILI9341_HEIGHT];   // per y in vd: weight of source row rmap + 1, in eighths
 
 // ---- the send (engine only) ----
 enum
@@ -93,40 +99,41 @@ static uint32_t px_ns_q8; // ns * 256 per pixel on the bus
 static lcd_scan_stats_t st;
 static const ili9341_info_t *info; // the panel's timing (ili9341_get_info is in flash)
 static bool wait_refresh;          // the send waiting for its moment is an idle refresh
+static uint32_t last_start_us;     // when the last send started (now_us)
 
 // ---------------------------------------------------------------------------------------------
 // helpers (RAM)
 
-static inline uint32_t now_us(void)
+static __force_inline uint32_t now_us(void)
 {
     return timer1_hw->timerawl;
 }
 
-static inline void alarm_at(uint n, uint32_t t)
+static __force_inline void alarm_at(uint n, uint32_t t)
 {
     timer1_hw->alarm[n] = t;
     if ((int32_t)(t - timer1_hw->timerawl) <= 0)
         hw_set_bits(&timer1_hw->intf, 1u << n);
 }
 
-static inline void alarm_cancel(uint n)
+static __force_inline void alarm_cancel(uint n)
 {
     timer1_hw->armed = 1u << n;
     hw_clear_bits(&timer1_hw->intf, 1u << n);
     timer1_hw->intr = 1u << n;
 }
 
-static inline void kick(void)
+static __force_inline void kick(void)
 {
     hw_set_bits(&timer1_hw->intf, 1u << ALARM_KICK);
 }
 
-static inline uint16_t c555(uint32_t v)
+static __force_inline uint16_t c555(uint32_t v)
 {
     return (uint16_t)(((v & 0x7FE0u) << 1) | (v & 0x1Fu));
 }
 
-static inline uint32_t c555x2(uint32_t w)
+static __force_inline uint32_t c555x2(uint32_t w)
 {
     return ((w & 0x7FE07FE0u) << 1) | (w & 0x001F001Fu);
 }
@@ -181,6 +188,90 @@ static void __not_in_flash_func(rect_union)(lcd_rect_t *r, const lcd_rect_t *b)
 }
 
 // Take a requested view. Only between sends.
+// Screen pixel i of n_dst, n_src > n_dst source pixels: the source pixel r it starts from, and in
+// *q the weight of pixel r + 1, in eighths (0: pixel r alone).
+//   Up to 1.5 source pixels a screen pixel: the two around its centre, by distance.
+//   More (CPS1's 384 rows on 240): the two adjacent ones that cover most of the screen pixel, by
+//   how much each covers. By distance, a quarter of the rows would get no more than a quarter of
+//   the weight anywhere, and a thin line on one of them would almost vanish.
+static inline __attribute__((always_inline)) int16_t scale_pos(int i, int n_src, int n_dst, uint32_t *q)
+{
+    int r;
+    uint32_t w;
+    if (2 * n_src < 3 * n_dst)
+    {
+        const int num = (2 * i + 1) * n_src - n_dst; // the centre, in 1/(2 n_dst) of a source pixel
+        const int den = 2 * n_dst;
+        r = num / den;
+        w = (uint32_t)(((num % den) * 8 + n_dst) / den);
+    }
+    else
+    {
+        // the screen pixel spans [s, s + n_src), in units of which a source pixel has n_dst
+        const int s = i * n_src;
+        const int a = s / n_dst;
+        int ca = (a + 1) * n_dst - s; // of pixel a
+        if (ca > n_src)
+            ca = n_src;
+        const int rest = n_src - ca;
+        int c0, c1; // of pixels r and r + 1
+        if (rest <= n_dst)
+        {
+            r = a;
+            c0 = ca;
+            c1 = rest;
+        }
+        else
+        {
+            // three pixels, the middle one whole: the larger end with it
+            const int cc = rest - n_dst;
+            r = ca >= cc ? a : a + 1;
+            c0 = ca >= cc ? ca : n_dst;
+            c1 = ca >= cc ? n_dst : cc;
+        }
+        w = (uint32_t)((c1 * 8 + (c0 + c1) / 2) / (c0 + c1));
+    }
+    if (w == 8)
+    {
+        r++;
+        w = 0;
+    }
+    if (r >= n_src - 1)
+    {
+        r = n_src - 1;
+        w = 0;
+    }
+    *q = w;
+    return (int16_t)r;
+}
+
+// Per channel, the average of a and b, rounded down; two pixels a word, or one in the low half.
+// m = 0x7BDE7BDE for RGB555, 0xF7DEF7DE for RGB565: each channel's lowest bit is left out before
+// halving, so channels do not spill into each other. Exact for a == b.
+static inline __attribute__((always_inline)) uint32_t avg2(uint32_t a, uint32_t b, uint32_t m)
+{
+    return (a & b) + (((a ^ b) & m) >> 1);
+}
+
+// a blended with b, b weighted q eighths (1..7): halved towards a or b once per bit of q, from
+// the lowest up.
+static inline __attribute__((always_inline)) uint32_t blend_q(uint32_t a, uint32_t b, uint32_t q, uint32_t m)
+{
+    uint32_t v;
+    if (q & 1)
+    {
+        v = avg2(a, b, m);
+        v = avg2(v, (q & 2) ? b : a, m);
+        return avg2(v, (q & 4) ? b : a, m);
+    }
+    if (q & 2)
+    {
+        v = avg2(a, b, m);
+        return avg2(v, (q & 4) ? b : a, m);
+    }
+    return avg2(a, b, m);
+}
+
 static void __not_in_flash_func(adopt_view)(void)
 {
     if (req_seq == view_seq)
@@ -209,15 +300,38 @@ static void __not_in_flash_func(adopt_view)(void)
     vd.w = (int16_t)(x1 > x0 ? x1 - x0 : 0);
     vd.h = (int16_t)(y1 > y0 ? y1 - y0 : 0);
     const int ox = vd.x - ud.x, oy = vd.y - ud.y;
-    // nearest source column/row for the centre of each screen pixel
+    // A picture made smaller (a tall arcade canvas, one wider than the screen) leaves no row or
+    // column out: a screen pixel blends two source pixels, weighted in eighths (scale_pos), as
+    // the HDMI driver blends rows (hstx_scale.h). Otherwise the nearest source pixel, so an
+    // enlarged picture (zoom) keeps sharp pixels. IDX8 blends the colours its indices stand for
+    // (a 640x480 game on the 320x240 screen).
+    const bool bx = vs.w > ud.w;
+    const bool by = vs.h > ud.h && !vs.rowmap;
+    // volatile: the weights are all 0 when not blending, and GCC would make that a call to
+    // memset, which is in flash
+    volatile uint8_t *const pqv = pq, *const rqv = rq;
     for (int i = 0; i < vd.w; i++)
-        pmap[i] = (int16_t)(((2 * (i + ox) + 1) * vs.w) / (2 * ud.w));
+    {
+        uint32_t q = 0;
+        pmap[i] = bx ? scale_pos(i + ox, vs.w, ud.w, &q) : (int16_t)(((2 * (i + ox) + 1) * vs.w) / (2 * ud.w));
+        pqv[i] = (uint8_t)q;
+    }
     for (int j = 0; j < vd.h; j++)
     {
-        const int r = ((2 * (j + oy) + 1) * vs.h) / (2 * ud.h);
-        rmap[j] = vs.rowmap ? vs.rowmap[r] : (int16_t)r;
+        uint32_t q = 0;
+        if (by)
+            rmap[j] = scale_pos(j + oy, vs.h, ud.h, &q);
+        else
+        {
+            const int r = ((2 * (j + oy) + 1) * vs.h) / (2 * ud.h);
+            rmap[j] = vs.rowmap ? vs.rowmap[r] : (int16_t)r;
+        }
+        rqv[j] = (uint8_t)q;
     }
     v_identity = vs.w == ud.w && vs.h == ud.h && !vs.rowmap && vs.fmt != LCD_FMT_IDX8;
+    v_rowblend = vs.w == ud.w && by && vs.fmt != LCD_FMT_IDX8;
+    v_blend = bx || by;
+    v_by = by;
     flip_x = fx;
     // anything outside the view is painted black once
     need_clear = true;
@@ -226,47 +340,74 @@ static void __not_in_flash_func(adopt_view)(void)
 // ---------------------------------------------------------------------------------------------
 // transposer (RAM)
 
+// Row j of 8 pages (h pixels each, from out) from the 8 pixels a..d, ascending (rev: descending).
+static inline __attribute__((always_inline)) void put8(uint16_t *out, int h, int j, uint32_t a, uint32_t b,
+                                                       uint32_t c, uint32_t d, bool rev, bool is555)
+{
+    if (is555)
+    {
+        a = c555x2(a);
+        b = c555x2(b);
+        c = c555x2(c);
+        d = c555x2(d);
+    }
+    if (!rev)
+    {
+        out[j] = (uint16_t)a;
+        out[h + j] = (uint16_t)(a >> 16);
+        out[2 * h + j] = (uint16_t)b;
+        out[3 * h + j] = (uint16_t)(b >> 16);
+        out[4 * h + j] = (uint16_t)c;
+        out[5 * h + j] = (uint16_t)(c >> 16);
+        out[6 * h + j] = (uint16_t)d;
+        out[7 * h + j] = (uint16_t)(d >> 16);
+    }
+    else
+    {
+        out[j] = (uint16_t)(d >> 16);
+        out[h + j] = (uint16_t)d;
+        out[2 * h + j] = (uint16_t)(c >> 16);
+        out[3 * h + j] = (uint16_t)c;
+        out[4 * h + j] = (uint16_t)(b >> 16);
+        out[5 * h + j] = (uint16_t)b;
+        out[6 * h + j] = (uint16_t)(a >> 16);
+        out[7 * h + j] = (uint16_t)a;
+    }
+}
+
 // 8 pages from 8 source columns at p, ascending (rev: descending, p = the lowest column),
 // h rows of stride pixels. p 4-byte aligned, stride even.
 static inline __attribute__((always_inline)) void tp8(uint16_t *out, const uint16_t *p, uint32_t stride, int h,
                                                       bool rev, bool is555)
 {
-    uint16_t *o0 = out, *o1 = out + h, *o2 = out + 2 * h, *o3 = out + 3 * h;
-    uint16_t *o4 = out + 4 * h, *o5 = out + 5 * h, *o6 = out + 6 * h, *o7 = out + 7 * h;
     const uint32_t *s = (const uint32_t *)p;
     const uint32_t st32 = stride >> 1;
     for (int j = 0; j < h; j++, s += st32)
+        put8(out, h, j, s[0], s[1], s[2], s[3], rev, is555);
+}
+
+// As tp8, for a view with fewer rows than its source (v_rowblend): row j blends source rows
+// rm[j] and rm[j] + 1, the latter weighted rq[j] eighths. p = the column in source row 0.
+static inline __attribute__((always_inline)) void tp8b(uint16_t *out, const uint16_t *p, uint32_t stride,
+                                                       const int16_t *rm, const uint8_t *rw, int h, bool rev,
+                                                       bool is555)
+{
+    const uint32_t m = is555 ? 0x7BDE7BDEu : 0xF7DEF7DEu;
+    const uint32_t st32 = stride >> 1;
+    for (int j = 0; j < h; j++)
     {
+        const uint32_t *s = (const uint32_t *)(p + rm[j] * stride);
         uint32_t a = s[0], b = s[1], c = s[2], d = s[3];
-        if (is555)
+        const uint32_t q = rw[j];
+        if (q)
         {
-            a = c555x2(a);
-            b = c555x2(b);
-            c = c555x2(c);
-            d = c555x2(d);
+            const uint32_t *t = s + st32;
+            a = blend_q(a, t[0], q, m);
+            b = blend_q(b, t[1], q, m);
+            c = blend_q(c, t[2], q, m);
+            d = blend_q(d, t[3], q, m);
         }
-        if (!rev)
-        {
-            o0[j] = (uint16_t)a;
-            o1[j] = (uint16_t)(a >> 16);
-            o2[j] = (uint16_t)b;
-            o3[j] = (uint16_t)(b >> 16);
-            o4[j] = (uint16_t)c;
-            o5[j] = (uint16_t)(c >> 16);
-            o6[j] = (uint16_t)d;
-            o7[j] = (uint16_t)(d >> 16);
-        }
-        else
-        {
-            o0[j] = (uint16_t)(d >> 16);
-            o1[j] = (uint16_t)d;
-            o2[j] = (uint16_t)(c >> 16);
-            o3[j] = (uint16_t)c;
-            o4[j] = (uint16_t)(b >> 16);
-            o5[j] = (uint16_t)b;
-            o6[j] = (uint16_t)(a >> 16);
-            o7[j] = (uint16_t)a;
-        }
+        put8(out, h, j, a, b, c, d, rev, is555);
     }
 }
 
@@ -286,14 +427,134 @@ static void __not_in_flash_func(tp8_rev_565)(uint16_t *o, const uint16_t *p, uin
 {
     tp8(o, p, s, h, true, false);
 }
+static void __not_in_flash_func(tp8b_fwd_555)(uint16_t *o, const uint16_t *p, uint32_t s, const int16_t *rm,
+                                              const uint8_t *rw, int h)
+{
+    tp8b(o, p, s, rm, rw, h, false, true);
+}
+static void __not_in_flash_func(tp8b_rev_555)(uint16_t *o, const uint16_t *p, uint32_t s, const int16_t *rm,
+                                              const uint8_t *rw, int h)
+{
+    tp8b(o, p, s, rm, rw, h, true, true);
+}
+static void __not_in_flash_func(tp8b_fwd_565)(uint16_t *o, const uint16_t *p, uint32_t s, const int16_t *rm,
+                                              const uint8_t *rw, int h)
+{
+    tp8b(o, p, s, rm, rw, h, false, false);
+}
+static void __not_in_flash_func(tp8b_rev_565)(uint16_t *o, const uint16_t *p, uint32_t s, const int16_t *rm,
+                                              const uint8_t *rw, int h)
+{
+    tp8b(o, p, s, rm, rw, h, true, false);
+}
 
 // screen x of the k-th page of the send
-static inline int page_x(int k)
+static __force_inline int page_x(int k)
 {
     return flip_x ? send_x0 + send_w - 1 - k : send_x0 + k;
 }
 
 // One page, any view: black outside vd, scaled, any format.
+// ---- blended RGB555 pages, two rows a word (lanes: low = row j, high = row j + 1)
+
+typedef uint32_t __attribute__((may_alias)) u32_alias;
+
+// Per lane, a blended with b, b weighted the lane's q in eighths (qq = q0 | q1 << 16, q 0..7,
+// 0 = a alone): as blend_q, halved towards a or b once per bit of q, from the lowest up, and
+// with the same result.
+static inline __attribute__((always_inline)) uint32_t blend_lanes(uint32_t a, uint32_t b, uint32_t qq, uint32_t m)
+{
+    const uint32_t d = a ^ b;
+    uint32_t v = avg2(a, a ^ (d & ((qq & 0x10001u) * 0xFFFFu)), m);
+    v = avg2(v, a ^ (d & (((qq >> 1) & 0x10001u) * 0xFFFFu)), m);
+    return avg2(v, a ^ (d & (((qq >> 2) & 0x10001u) * 0xFFFFu)), m);
+}
+
+// One pixel: source row r (< 0: black) of column col, the next column weighted cw, the next row
+// rw eighths. Not inlined: it is only used at the ends of a page, and inlined it would be
+// copied into every loop below (SRAM).
+static uint16_t __attribute__((noinline)) __not_in_flash_func(px_blend555)(const uint16_t *col, uint32_t stride, int r,
+                                                                            uint32_t cw, uint32_t rw)
+{
+    if (r < 0)
+        return 0;
+    const uint16_t *s = col + r * stride;
+    uint32_t v = cw ? blend_q(s[0], s[1], cw, 0x7BDEu) : s[0];
+    if (rw)
+    {
+        const uint16_t *t = s + stride;
+        v = blend_q(v, cw ? blend_q(t[0], t[1], cw, 0x7BDEu) : t[0], rw, 0x7BDEu);
+    }
+    return c555(v);
+}
+
+// Rows j..j1 (j1 - j even, q + j 4-byte aligned), not blended: column col, the next weighted
+// cq (= cw | cw << 16; 0: col alone).
+static inline __attribute__((always_inline)) void page_cols555(uint16_t *q, const uint16_t *col, uint32_t stride,
+                                                               const int16_t *rm, int j, int j1, uint32_t cq)
+{
+    for (; j < j1; j += 2)
+    {
+        const int r0 = rm[j], r1 = rm[j + 1];
+        if ((r0 | r1) < 0)
+        {
+            // a row map with rows outside the source (black)
+            q[j] = px_blend555(col, stride, r0, cq & 7, 0);
+            q[j + 1] = px_blend555(col, stride, r1, cq & 7, 0);
+            continue;
+        }
+        const uint16_t *s0 = col + r0 * stride, *s1 = col + r1 * stride;
+        uint32_t v = s0[0] | (uint32_t)s1[0] << 16;
+        if (cq)
+            v = blend_lanes(v, s0[1] | (uint32_t)s1[1] << 16, cq, 0x7BDE7BDEu);
+        *(u32_alias *)(q + j) = c555x2(v);
+    }
+}
+
+// Rows j..j1 (as page_cols555), blended (v_by: no row map, rows never black): rows rm and
+// rm + 1, the latter weighted rw eighths; column col and the next, the latter weighted cq
+// (= cw | cw << 16; 0: col alone).
+static inline __attribute__((always_inline)) void page_rows555(uint16_t *q, const uint16_t *col, uint32_t stride,
+                                                               const int16_t *rm, const uint8_t *rw, int j, int j1,
+                                                               uint32_t cq)
+{
+    const uint32_t m = 0x7BDE7BDEu;
+    for (; j < j1; j += 2)
+    {
+        const uint32_t w0 = rw[j], w1 = rw[j + 1];
+        const uint16_t *s0 = col + rm[j] * stride, *s1 = col + rm[j + 1] * stride;
+        const uint16_t *t0 = w0 ? s0 + stride : s0, *t1 = w1 ? s1 + stride : s1;
+        uint32_t a = s0[0] | (uint32_t)s1[0] << 16;
+        uint32_t b = t0[0] | (uint32_t)t1[0] << 16;
+        if (cq)
+        {
+            a = blend_lanes(a, s0[1] | (uint32_t)s1[1] << 16, cq, m);
+            b = blend_lanes(b, t0[1] | (uint32_t)t1[1] << 16, cq, m);
+        }
+        *(u32_alias *)(q + j) = c555x2(blend_lanes(a, b, w0 | w1 << 16, m));
+    }
+}
+
+// n rows of a blended RGB555 page into q: two rows at a time, the odd one at either end alone.
+static inline __attribute__((always_inline)) void page_blend555(uint16_t *q, const uint16_t *col, uint32_t stride,
+                                                                const int16_t *rm, const uint8_t *rw, int n,
+                                                                uint32_t cw)
+{
+    int j = 0;
+    if (n > 0 && ((uintptr_t)q & 2))
+    {
+        q[0] = px_blend555(col, stride, rm[0], cw, rw[0]);
+        j = 1;
+    }
+    const int j1 = j + ((n - j) & ~1);
+    if (v_by)
+        page_rows555(q, col, stride, rm, rw, j, j1, cw | cw << 16);
+    else
+        page_cols555(q, col, stride, rm, j, j1, cw | cw << 16);
+    if (j1 < n)
+        q[j1] = px_blend555(col, stride, rm[j1], cw, rw[j1]);
+}
+
 static void __not_in_flash_func(page_generic)(uint16_t *o, int k)
 {
     const int h = send_h;
@@ -313,12 +574,63 @@ static void __not_in_flash_func(page_generic)(uint16_t *o, int k)
     const int16_t *rm = rmap + (ya - vd.y);
     const int n = yb - ya;
     const uint32_t stride = vs.stride;
-    if (vs.fmt == LCD_FMT_IDX8)
+    if (vs.fmt == LCD_FMT_IDX8 && v_blend)
+    {
+        // made smaller: the RGB565 colours of the indices blended, as the RGB565 path below
+        const uint8_t *col = (const uint8_t *)vs.base + c;
+        const uint16_t *lut = vs.lut;
+        const uint32_t cw = pq[x - vd.x];
+        const uint8_t *rw = rq + (ya - vd.y);
+        for (int j = 0; j < n; j++)
+        {
+            if (rm[j] < 0)
+            {
+                q[j] = 0;
+                continue;
+            }
+            const uint8_t *s = col + rm[j] * stride;
+            uint32_t v = cw ? blend_q(lut[s[0]], lut[s[1]], cw, 0xF7DEu) : lut[s[0]];
+            if (rw[j])
+            {
+                const uint8_t *t = s + stride;
+                v = blend_q(v, cw ? blend_q(lut[t[0]], lut[t[1]], cw, 0xF7DEu) : lut[t[0]], rw[j], 0xF7DEu);
+            }
+            q[j] = (uint16_t)v;
+        }
+    }
+    else if (vs.fmt == LCD_FMT_IDX8)
     {
         const uint8_t *col = (const uint8_t *)vs.base + c;
         const uint16_t *lut = vs.lut;
         for (int j = 0; j < n; j++)
             q[j] = rm[j] < 0 ? 0 : lut[col[rm[j] * stride]];
+    }
+    else if (v_blend && vs.fmt == LCD_FMT_RGB555)
+        page_blend555(q, (const uint16_t *)vs.base + c, stride, rm, rq + (ya - vd.y), n, pq[x - vd.x]);
+    else if (v_blend)
+    {
+        // blended (rows without a row map are never black)
+        const uint16_t *col = (const uint16_t *)vs.base + c;
+        const bool is555 = vs.fmt == LCD_FMT_RGB555;
+        const uint32_t m = is555 ? 0x7BDEu : 0xF7DEu;
+        const uint32_t cw = pq[x - vd.x];
+        const uint8_t *rw = rq + (ya - vd.y);
+        for (int j = 0; j < n; j++)
+        {
+            if (rm[j] < 0)
+            {
+                q[j] = 0;
+                continue;
+            }
+            const uint16_t *s = col + rm[j] * stride;
+            uint32_t v = cw ? blend_q(s[0], s[1], cw, m) : s[0];
+            if (rw[j])
+            {
+                const uint16_t *t = s + stride;
+                v = blend_q(v, cw ? blend_q(t[0], t[1], cw, m) : t[0], rw[j], m);
+            }
+            q[j] = is555 ? c555(v) : (uint16_t)v;
+        }
     }
     else
     {
@@ -348,6 +660,23 @@ static void __not_in_flash_func(fill_block)(uint16_t *out, int k0, int n)
                 (flip_x ? tp8_rev_555 : tp8_fwd_555)(out, p, vs.stride, send_h);
             else
                 (flip_x ? tp8_rev_565 : tp8_fwd_565)(out, p, vs.stride, send_h);
+            return;
+        }
+    }
+    else if (v_rowblend && !send_clear && n == BLOCK_PAGES)
+    {
+        // the same, the rows blended: the send's rows from send_y0, all inside vd
+        const int xa = page_x(k0);
+        const int c = pmap[xa - vd.x];
+        const uint16_t *p = (const uint16_t *)vs.base + (flip_x ? c - (BLOCK_PAGES - 1) : c);
+        if (!((uintptr_t)p & 3) && !(vs.stride & 1))
+        {
+            const int16_t *rm = rmap + (send_y0 - vd.y);
+            const uint8_t *rw = rq + (send_y0 - vd.y);
+            if (vs.fmt == LCD_FMT_RGB555)
+                (flip_x ? tp8b_rev_555 : tp8b_fwd_555)(out, p, vs.stride, rm, rw, send_h);
+            else
+                (flip_x ? tp8b_rev_565 : tp8b_fwd_565)(out, p, vs.stride, rm, rw, send_h);
             return;
         }
     }
@@ -560,6 +889,25 @@ static void __not_in_flash_func(try_start)(bool refresh)
         go_idle();
         return;
     }
+    if (mode == LCD_SCAN_CONTINUOUS && !clear && info->lines)
+    {
+        // Continuous sends at most once per refresh of the panel (less a little, so the safe
+        // moment below decides): it shows no more. A small view, sent in less than a refresh,
+        // would otherwise be sent up to half as often again, for nothing, at the cost of core1
+        // time the app may need (CPS1's sound board).
+        const uint32_t frame_us = (uint32_t)info->lines * info->line_ns / 1000u;
+        const uint32_t min_us = frame_us - frame_us / 32u;
+        const uint32_t now = now_us();
+        const uint32_t since = now - last_start_us;
+        if (since < min_us)
+        {
+            state = ST_WAIT;
+            wait_refresh = refresh;
+            alarm1_use = A1_PHASE;
+            alarm_at(ALARM_PHASE, now + (min_us - since));
+            return;
+        }
+    }
     if (info->scan_shift >= 0 && info->lines)
     {
         uint32_t t;
@@ -595,6 +943,7 @@ static void __not_in_flash_func(try_start)(bool refresh)
         st.unlocked++;
     if (refresh)
         st.idle_refreshes++;
+    last_start_us = now_us();
     start_send(&r, clear, took_present);
 }
 
@@ -794,7 +1143,8 @@ void lcd_scan_set_flip_x(bool flip)
     set_req(NULL, NULL, flip);
 }
 
-void lcd_scan_set_mode(lcd_scan_mode_t m)
+// RAM: lcd_video.c's tick calls it on core1
+void __not_in_flash_func(lcd_scan_set_mode)(lcd_scan_mode_t m)
 {
     mode = m;
     kick();
@@ -841,9 +1191,14 @@ void __not_in_flash_func(lcd_scan_wait_fb_free)(void)
         tight_loop_contents();
 }
 
+bool lcd_scan_idle(void)
+{
+    return !present_pending && state == ST_IDLE;
+}
+
 void lcd_scan_wait_idle(void)
 {
-    while (present_pending || state != ST_IDLE)
+    while (!lcd_scan_idle())
         tight_loop_contents();
 }
 

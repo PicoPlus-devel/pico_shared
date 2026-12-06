@@ -13,7 +13,7 @@ static uint32_t tick_phase;    // 0, 1, 2: which of 16667, 16667, 16666 comes ne
 static volatile uint32_t ticks;
 static bool in_vblank;
 
-static inline void alarm_at(uint32_t t)
+static __force_inline void alarm_at(uint32_t t)
 {
     timer1_hw->alarm[TICK_ALARM] = t;
     if ((int32_t)(t - timer1_hw->timerawl) <= 0)

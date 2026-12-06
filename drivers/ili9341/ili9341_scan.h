@@ -83,8 +83,9 @@ void lcd_scan_core_start(uint dma_ch);
 // reset (multicore_reset_core1), when the hardware is stopped from the calling core.
 void lcd_scan_halt(bool engine_core_running);
 
-// What to show: src scaled (nearest) into dst. Takes effect at the next send. The part of the
-// screen outside dst is cleared to black by one full-screen send.
+// What to show: src scaled into dst: the nearest source pixel when enlarged, two source pixels
+// blended per row and column when made smaller (IDX8 too, after its lut). Takes effect at the
+// next send. The part of the screen outside dst is cleared to black by one full-screen send.
 void lcd_scan_set_view(const lcd_source_t *src, const lcd_rect_t *dst);
 // As lcd_scan_set_view, and returns once no send reads the old view any more.
 void lcd_scan_set_view_sync(const lcd_source_t *src, const lcd_rect_t *dst);
@@ -97,7 +98,9 @@ void lcd_scan_present(const lcd_rect_t *r);
 // ON_DEMAND: a requested or running send still has to read the framebuffer.
 bool lcd_scan_fb_busy(void);
 void lcd_scan_wait_fb_free(void);
-// No send running or waiting (ON_DEMAND; CONTINUOUS is never idle).
+// No send running or waiting, and none asked for (ON_DEMAND; CONTINUOUS is never idle), so
+// nothing reads the source: lcd_scan_idle tells, lcd_scan_wait_idle waits for it.
+bool lcd_scan_idle(void);
 void lcd_scan_wait_idle(void);
 void lcd_scan_set_idle_refresh_ms(uint32_t ms);
 

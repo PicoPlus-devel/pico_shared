@@ -20,6 +20,21 @@
 // setting off (the default, lcd_video_set_tear_free), the panel stays on continuous sends: present does
 // nothing and the framebuffer is never busy. On any other display these calls do nothing and cost
 // nothing.
+//
+// A screen that now and then redraws a large part of itself, such as the arcade carousel while it
+// scrolls, needs no setting and no begin or end:
+//
+//   if (something to draw && display_frame_begin())
+//   {
+//       ... draw ...
+//       display_frame_end();         // send it
+//   }
+//
+// display_frame_begin() puts the panel on on-demand sends, whatever the Tear-free setting says,
+// and returns false while the panel still reads the previous frame: draw next time, keeping
+// what is still to be drawn. Call it only with something to draw. About 100 ms after the last
+// display_frame_end() the panel goes back to continuous sends by itself. A full screen takes
+// longer to send than a frame lasts, so a screen that changes every frame is drawn every other.
 #pragma once
 #include <stdbool.h>
 #include "frens_display.h"
@@ -37,6 +52,8 @@ void display_sync_end(void);
 void display_present(void);
 static inline bool display_fb_busy(void) { return lcd_scan_fb_busy(); }
 static inline void display_wait_fb_free(void) { lcd_scan_wait_fb_free(); }
+bool display_frame_begin(void);
+void display_frame_end(void);
 #else
 static inline void display_sync_begin(int x, int y, int w, int h)
 {
@@ -49,6 +66,8 @@ static inline void display_sync_end(void) {}
 static inline void display_present(void) {}
 static inline bool display_fb_busy(void) { return false; }
 static inline void display_wait_fb_free(void) {}
+static inline bool display_frame_begin(void) { return true; }
+static inline void display_frame_end(void) {}
 #endif
 
 #ifdef __cplusplus

@@ -56,18 +56,18 @@ static uint32_t cpsr_w, cpsr_r, cpsr_slow;
 // ---------------------------------------------------------------------------------------------
 // bus primitives (RAM: called from the scan engine on core1)
 
-static inline void cs_low(void) { gpio_put(cfg.pin_cs, 0); }
-static inline void cs_high(void) { gpio_put(cfg.pin_cs, 1); }
-static inline void dc_cmd(void) { gpio_put(cfg.pin_dc, 0); }
-static inline void dc_data(void) { gpio_put(cfg.pin_dc, 1); }
+static __force_inline void cs_low(void) { gpio_put(cfg.pin_cs, 0); }
+static __force_inline void cs_high(void) { gpio_put(cfg.pin_cs, 1); }
+static __force_inline void dc_cmd(void) { gpio_put(cfg.pin_dc, 0); }
+static __force_inline void dc_data(void) { gpio_put(cfg.pin_dc, 1); }
 
-static inline void bus_wait_idle(void)
+static __force_inline void bus_wait_idle(void)
 {
     while (hw->sr & SPI_SSPSR_BSY_BITS)
         ;
 }
 
-static inline void bus_drain_rx(void)
+static __force_inline void bus_drain_rx(void)
 {
     while (hw->sr & SPI_SSPSR_RNE_BITS)
         (void)hw->dr;

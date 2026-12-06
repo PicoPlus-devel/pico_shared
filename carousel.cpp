@@ -17,8 +17,11 @@
  */
 #ifdef CAROUSEL_HOST
 #include "carousel_host.h"
+static inline bool display_frame_begin(void) { return true; }
+static inline void display_frame_end(void) {}
 #else
 #include "FrensHelpers.h"
+#include "display_sync.h"
 #if !PICO_RP2350
 #error "carousel.cpp is for RP2350 builds only"
 #endif
@@ -533,6 +536,10 @@ void carouselRender(const CarouselPort &p)
     const uint8_t dirty = cs.dirty;
     if (!dirty)
         return;
+    // An SPI LCD (FRENS_LCD) still sending the last frame: drawn next time, not torn while it
+    // scrolls. Elsewhere always true.
+    if (!display_frame_begin())
+        return;
     cs.dirty = 0;
 
     if (dirty & DIRTY_HEADER)
@@ -571,4 +578,5 @@ void carouselRender(const CarouselPort &p)
         }
         band(p, FOOT_Y, "A or START plays", right ? right : "", pack(200, 200, 200));
     }
+    display_frame_end();
 }

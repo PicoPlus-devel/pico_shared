@@ -289,6 +289,35 @@ void display_present(void)
         lcd_video_present(&sync_rect);
 }
 
+// ---- display_frame_begin/end (display_sync.h) ----
+// FRAME_HOLD_TICKS after the last frame, on_tick() puts the panel back on continuous sends.
+#define FRAME_HOLD_TICKS 6
+static volatile bool frame_mode;      // on-demand sends for display_frame_begin()
+static volatile uint32_t frame_last;  // video_frame_count at the last begin or end
+
+bool display_frame_begin(void)
+{
+    if (!panel_up)
+        return true;
+    frame_last = video_frame_count;
+    if (!sync_on && !frame_mode)
+    {
+        // a continuous send may be reading the framebuffer: busy until it has
+        frame_mode = true;
+        lcd_scan_set_mode(LCD_SCAN_ON_DEMAND);
+    }
+    return !lcd_scan_fb_busy();
+}
+
+void display_frame_end(void)
+{
+    if (!panel_up)
+        return;
+    frame_last = video_frame_count;
+    if (frame_mode || sync_on)
+        lcd_scan_present(NULL);
+}
+
 void lcd_video_get_stats(lcd_scan_stats_t *st)
 {
     lcd_scan_get_stats(st);
@@ -429,6 +458,13 @@ static void __not_in_flash_func(on_tick)(bool start)
     {
         video_frame_count++;
         HSTX_vblank = true;
+        // the frames of display_frame_begin() have stopped: continuous sends again
+        if (frame_mode && video_frame_count - frame_last > FRAME_HOLD_TICKS)
+        {
+            frame_mode = false;
+            if (!sync_on)
+                lcd_scan_set_mode(LCD_SCAN_CONTINUOUS);
+        }
         const video_output_vsync_cb_t cb = vsync_cb;
         if (cb)
             cb();
