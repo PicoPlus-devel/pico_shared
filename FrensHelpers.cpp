@@ -2818,6 +2818,16 @@ const char *storage_get_flash_manufacturer_name(uint8_t manufacturerId)
         }
 #endif
         stdio_init_all();
+#if FRENS_USB_CDC_STDIO && defined(PICO_STDIO_USB_LOW_PRIORITY_IRQ)
+        // stdio_usb leaves its "low priority" interrupt at the default priority, the same as
+        // the PIO USB 1 ms frame timer (pio_usb_frame.c), which then cannot interrupt it. In USB
+        // drive mode that interrupt serves the computer's SD card reads and writes, which take
+        // milliseconds: the frames stop, the hub and the controllers behind it suspend after
+        // 3 ms, and their transfers fail for good. At the lowest priority every other interrupt
+        // comes first. (A printf from an interrupt that preempts it while it holds the stdio
+        // mutex is dropped at once: mutex_try_enter_block_until sees the same core as owner.)
+        irq_set_priority(PICO_STDIO_USB_LOW_PRIORITY_IRQ, PICO_LOWEST_IRQ_PRIORITY);
+#endif
         sleep_ms(50); // wait for UART to settle
 #if FRENS_HDMI
         if (!hstx_ok)
