@@ -1,7 +1,7 @@
 // Pixel format of the display, for C and C++ (part of the display layer, see frens_video.h).
 //
 //   frens_pixel_t        one pixel as the display back-end stores it (16 bits)
-//   FRENS_RGB(r,g,b)     8-bit channels to a pixel
+//   FRENS_RGB(r,g,b)     8-bit channels (each 0-255) to a pixel
 //   FRENS_RGB888(c)      0xRRGGBB to a pixel
 //   FRENS_FROM_RGB555(x) a 0RRRRRGGGGGBBBBB colour to a pixel
 //   FRENS_ASSET_EXT      ".555" or ".444", the extension of the matching image assets
@@ -21,12 +21,12 @@ typedef uint16_t frens_pixel_t;
 
 #if HSTX
 #define FRENS_RGB(r, g, b) \
-    ((frens_pixel_t)((((r) & 0xF8) << 7) | (((g) & 0xF8) << 2) | (((b) & 0xF8) >> 3)))
+    ((frens_pixel_t)((((r) >> 3) << 10) | (((g) >> 3) << 5) | ((b) >> 3)))
 #define FRENS_FROM_RGB555(x) ((frens_pixel_t)(x))
 #define FRENS_ASSET_EXT ".555"
 #else
 #define FRENS_RGB(r, g, b) \
-    ((frens_pixel_t)((((r) & 0xF0) << 4) | ((g) & 0xF0) | (((b) & 0xF0) >> 4)))
+    ((frens_pixel_t)((((r) >> 4) << 8) | (((g) >> 4) << 4) | ((b) >> 4)))
 #define FRENS_FROM_RGB555(x) \
     ((frens_pixel_t)((((x) >> 1) & 15) | ((((x) >> 6) & 15) << 4) | ((((x) >> 11) & 15) << 8)))
 #define FRENS_ASSET_EXT ".444"

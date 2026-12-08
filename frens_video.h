@@ -68,13 +68,13 @@ namespace Frens::Video
 
     // Row y of the framebuffer. Not declared where no framebuffer exists (RP2040), so using it
     // there is a compile error rather than a wrong pointer. On PicoDVI only valid while
-    // fbActive() is true.
+    // fbActive() is true, and always at the 320-pixel stride: an app that changes the PicoDVI
+    // layout (Frens::setFrameSize) reads its rows with Frens::getFrameBufferLine(). On HDMI and
+    // the LCD the driver's current layout applies.
     __force_inline uint16_t *fbLine(int y)
     {
 #if FRENS_VIDEO_FB_ALWAYS
         return hstx_getlineFromFramebuffer(y);
-#elif HSTX_CUSTOM_FRAME_SIZE
-        return Frens::getFrameBufferLine(y);
 #else
         return &Frens::framebuffer[y * SCREENWIDTH];
 #endif
@@ -160,18 +160,19 @@ namespace Frens::Video
     __force_inline void audioWrite(int n, Gen &&gen)
     {
 #if FRENS_VIDEO_PICODVI
-        auto &ring = dvi_->getAudioRingBuffer();
-        while (n > 0)
+        while (n)
         {
-            int k = std::min<int>(n, (int)ring.getWritableSize());
-            if (k == 0)
+            auto &ring = dvi_->getAudioRingBuffer();
+            auto k = std::min<int>(n, ring.getWritableSize());
+            if (!k)
                 return;
-            auto *p = ring.getWritePointer();
-            for (int i = 0; i < k; ++i)
+            auto p = ring.getWritePointer();
+            int ct = k;
+            while (ct--)
             {
                 int l, r;
                 gen(l, r);
-                *p++ = {(int16_t)l, (int16_t)r};
+                *p++ = {static_cast<short>(l), static_cast<short>(r)};
             }
             ring.advanceWritePointer(k);
             n -= k;
