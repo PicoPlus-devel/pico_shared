@@ -28,11 +28,8 @@
 #ifndef PSRAM_CS_PIN
 #define PSRAM_CS_PIN 0 // 0 is no PSRAM
 #endif
-#if !HSTX
-#define FILEXTFORSEARCH ".444"
-#else
-#define FILEXTFORSEARCH ".555"
-#endif
+#include "frens_pixel.h"
+#define FILEXTFORSEARCH FRENS_ASSET_EXT // ".444" (PicoDVI) or ".555" (HDMI, LCD)
 #ifndef WIIPAD_DELAYED_START
 #define WIIPAD_DELAYED_START 0
 #endif
@@ -273,7 +270,6 @@ namespace Frens
     char *get_tag_text(const char *xml, const char *tag, char *buffer, size_t bufsize);
     void waitForVSync();
     bool romIsByteSwapped();
-    uint32_t getFrameCount();
     const char* ms_to_d_hhmmss(uint64_t ms, char* buf, size_t bufSize);
     void setClocksAndStartStdio(uint32_t cpuFreqKHz, vreg_voltage voltage);
     uint32_t storage_get_flash_jedec_id();
@@ -366,4 +362,6 @@ namespace Frens
 } // namespace Frens
 
 
+// The display layer (Frens::Video, Frens::getFrameCount): inline helpers only, see the header.
+#include "frens_video.h"
 #endif

@@ -159,11 +159,7 @@ const __UINT16_TYPE__ NesMenuPalette[64] = {
     CC(0xB6EAE5), CC(0xB8B8B8), CC(0x000000), CC(0x000000)};
 #endif
 // Define the artwork directory and file formats
-#if !HSTX
-#define ARTWORKFILE "/metadata/%s/images/%d/%c/%s.444"
-#else
-#define ARTWORKFILE "/metadata/%s/images/%d/%c/%s.555"
-#endif
+#define ARTWORKFILE "/metadata/%s/images/%d/%c/%s" FRENS_ASSET_EXT
 #define METADDATAFILE "/metadata/%s/descr/%c/%s.txt"
 
 int NesMenuPaletteItems = sizeof(NesMenuPalette) / sizeof(NesMenuPalette[0]);
@@ -392,12 +388,7 @@ int Menu_LoadFrame()
     nespad_read_start();
 #endif
 
-    auto count =
-#if !HSTX
-        dvi_->getFrameCounter();
-#else
-        hstx_getframecounter();
-#endif
+    auto count = Frens::Video::frameCount();
     Frens::pollHeadPhoneJack();
     auto onOff = hw_divider_s32_quotient_inlined(count, 60) & 1;
     Frens::blinkLed(onOff);
@@ -636,24 +627,9 @@ void RomSelect_DrawLine(int line, int selectedRow, int pixelsToSkip = 0)
 ///   - scanline outside imagey..imagey+h: only text (unless reserved offset for early lines).
 void drawline(int scanline, int selectedRow, int w = 0, int h = 0, uint16_t *imagebuffer = nullptr, int imagex = 0, int imagey = 0)
 {
-#if !HSTX
-    dvi::DVI::LineBuffer *b = nullptr;
-#if FRAMEBUFFERISPOSSIBLE
-    if (Frens::isFrameBufferUsed())
-    {
-        WorkLineRom = &Frens::framebuffer[scanline * SCREENWIDTH];
-    }
-    else
-    {
-#endif
-        b = dvi_->getLineBuffer();
-        WorkLineRom = b->data();
-#if FRAMEBUFFERISPOSSIBLE
-    }
-#endif
-#else
-    WorkLineRom = hstx_getlineFromFramebuffer(scanline);
-#endif // !HSTX
+    Frens::Video::Line ln;
+    Frens::Video::lineBegin(ln, scanline);
+    WorkLineRom = ln.px;
 
     auto offset = 0;
     bool validImage = (imagebuffer != nullptr) && (w > 0 && w <= SCREENWIDTH && h > 0 && h <= SCREENHEIGHT);
@@ -705,16 +681,7 @@ void drawline(int scanline, int selectedRow, int w = 0, int h = 0, uint16_t *ima
         RomSelect_DrawLine(scanline, selectedRow, offset);
     }
 
-#if !HSTX
-#if FRAMEBUFFERISPOSSIBLE
-    if (!Frens::isFrameBufferUsed())
-    {
-#endif
-        dvi_->setLineBuffer(scanline, b);
-#if FRAMEBUFFERISPOSSIBLE
-    }
-#endif
-#endif
+    Frens::Video::lineEnd(ln, scanline);
 }
 
 void putText(int x, int y, const char *text, int fgcolor, int bgcolor, bool wraplines, int offset)
@@ -1056,12 +1023,10 @@ void waitForNoButtonPress()
 }
 void menuPumpBlankFrames(int count)
 {
-#if !HSTX
-    int margintop = dvi_->getBlankSettings().top;
-    int marginbottom = dvi_->getBlankSettings().bottom;
+    int margintop = 0, marginbottom = 0;
+    Frens::Video::marginsSuspend(margintop, marginbottom);
+#if FRENS_VIDEO_PICODVI
     scaleMode8_7_ = Frens::applyScreenMode(ScreenMode::NOSCANLINE_1_1);
-    dvi_->getBlankSettings().top = 0;
-    dvi_->getBlankSettings().bottom = 0;
 #endif
     for (int i = 0; i < count; i++)
     {
@@ -1089,17 +1054,10 @@ void menuPumpBlankFrames(int count)
 #endif
         Menu_LoadFrame();
     }
-#if !HSTX
-    scaleMode8_7_ = Frens::applyScreenMode(settings.screenMode);
-    // Reset the screen mode to the original settings
-    // Do not reset the margins when framebuffer is used, this will lock up the display driver
-    // Margins will be handled by the framebuffer.
-    if (!Frens::isFrameBufferUsed())
-    {
-        dvi_->getBlankSettings().top = margintop;
-        dvi_->getBlankSettings().bottom = marginbottom;
-    }
+#if FRENS_VIDEO_PICODVI
+    scaleMode8_7_ = Frens::applyScreenMode(settings.screenMode); // back to the original screen mode
 #endif
+    Frens::Video::marginsRestore(margintop, marginbottom);
 }
 
 static inline int centerColClamped(int textLen)
@@ -2923,12 +2881,7 @@ bool showSaveStateMenu(int (*savestatefunc)(const char *path), int (*loadstatefu
     screenBuffer = (charCell *)Frens::f_malloc(screenbufferSize);
     menuApplyOverscan(settings.flags.menuOverscan);
     auto crc = Frens::getCrcOfLoadedRom();
-#if !HSTX
-    margintop = dvi_->getBlankSettings().top;
-    marginbottom = dvi_->getBlankSettings().bottom;
-    dvi_->getBlankSettings().top = 0;
-    dvi_->getBlankSettings().bottom = 0;
-#endif
+    Frens::Video::marginsSuspend(margintop, marginbottom);
     scaleMode8_7_ = Frens::applyScreenMode(ScreenMode::NOSCANLINE_1_1);
     getAutoSaveStatePath(tmppath, sizeof(tmppath));
     bool autosaveFileExists = Frens::fileExists(tmppath);
@@ -3410,13 +3363,7 @@ bool showSaveStateMenu(int (*savestatefunc)(const char *path), int (*loadstatefu
     waitForNoButtonPress();
 
     scaleMode8_7_ = Frens::applyScreenMode(settings.screenMode);
-#if !HSTX
-    if (!Frens::isFrameBufferUsed())
-    {
-        dvi_->getBlankSettings().top = margintop;
-        dvi_->getBlankSettings().bottom = marginbottom;
-    }
-#endif
+    Frens::Video::marginsRestore(margintop, marginbottom);
     Frens::PaceFrames60fps(true, true);
     //Frens::waitForVSync();
     printf("Exiting save state menu.\n");
@@ -4092,14 +4039,7 @@ static bool menuScreenBegin(int *margintop, int *marginbottom)
     screenBuffer = (charCell *)Frens::f_malloc(screenbufferSize);
     if (!screenBuffer) return false;
     menuApplyOverscan(settings.flags.menuOverscan);
-#if !HSTX
-    *margintop = dvi_->getBlankSettings().top;
-    *marginbottom = dvi_->getBlankSettings().bottom;
-    dvi_->getBlankSettings().top = 0;
-    dvi_->getBlankSettings().bottom = 0;
-#else
-    (void)margintop; (void)marginbottom;
-#endif
+    Frens::Video::marginsSuspend(*margintop, *marginbottom);
     scaleMode8_7_ = Frens::applyScreenMode(ScreenMode::NOSCANLINE_1_1);
     return true;
 }
@@ -4110,15 +4050,7 @@ static void menuScreenEnd(int margintop, int marginbottom, bool restoreMode)
     screenBuffer = nullptr;
     if (restoreMode)
         scaleMode8_7_ = Frens::applyScreenMode(settings.screenMode);
-#if !HSTX
-    if (!Frens::isFrameBufferUsed())
-    {
-        dvi_->getBlankSettings().top = margintop;
-        dvi_->getBlankSettings().bottom = marginbottom;
-    }
-#else
-    (void)margintop; (void)marginbottom;
-#endif
+    Frens::Video::marginsRestore(margintop, marginbottom);
 }
 
 bool menuConfirmPrompt(const char *line1, const char *line2, const char *line3)
@@ -4186,12 +4118,7 @@ bool menuCassettePrompt(int wantRecord)
     screenBuffer = (charCell *)Frens::f_malloc(screenbufferSize);
     if (!screenBuffer) return false;
     menuApplyOverscan(settings.flags.menuOverscan);
-#if !HSTX
-    margintop = dvi_->getBlankSettings().top;
-    marginbottom = dvi_->getBlankSettings().bottom;
-    dvi_->getBlankSettings().top = 0;
-    dvi_->getBlankSettings().bottom = 0;
-#endif
+    Frens::Video::marginsSuspend(margintop, marginbottom);
     scaleMode8_7_ = Frens::applyScreenMode(ScreenMode::NOSCANLINE_1_1);
 
     if (s_cassetteHooks->refresh) s_cassetteHooks->refresh();
@@ -4229,13 +4156,7 @@ bool menuCassettePrompt(int wantRecord)
     Frens::f_free((void *)screenBuffer);
     screenBuffer = nullptr;
     scaleMode8_7_ = Frens::applyScreenMode(settings.screenMode);
-#if !HSTX
-    if (!Frens::isFrameBufferUsed())
-    {
-        dvi_->getBlankSettings().top = margintop;
-        dvi_->getBlankSettings().bottom = marginbottom;
-    }
-#endif
+    Frens::Video::marginsRestore(margintop, marginbottom);
     return ok;
 }
 
@@ -4297,12 +4218,9 @@ int showSettingsMenu(bool calledFromGame)
 #endif
 #endif
         menuApplyOverscan(settings.flags.menuOverscan);
-#if !HSTX
-        margintop = dvi_->getBlankSettings().top;
-        marginbottom = dvi_->getBlankSettings().bottom;
+        Frens::Video::marginsSuspend(margintop, marginbottom);
+#if FRENS_VIDEO_HAS_MARGINS
         printf("Top margin: %d, bottom margin: %d\n", margintop, marginbottom);
-        dvi_->getBlankSettings().top = 0;
-        dvi_->getBlankSettings().bottom = 0;
 #endif
         scaleMode8_7_ = Frens::applyScreenMode(ScreenMode::NOSCANLINE_1_1);
     }
@@ -5977,15 +5895,7 @@ int showSettingsMenu(bool calledFromGame)
 
       
         scaleMode8_7_ = Frens::applyScreenMode(settings.screenMode);
-#if !HSTX
-        // Do not reset the margins when framebuffer is used, this will lock up the display driver
-        // Margins will be handled by the framebuffer.
-        if (!Frens::isFrameBufferUsed())
-        {
-            dvi_->getBlankSettings().top = margintop;
-            dvi_->getBlankSettings().bottom = marginbottom;
-        }
-#endif
+        Frens::Video::marginsRestore(margintop, marginbottom);
         // Speaker can be muted/unmuted from settings menu
         //EXT_AUDIO_MUTE_INTERNAL_SPEAKER(settings.flags.fruitJamEnableInternalSpeaker == 0);
         EXT_AUDIO_SETVOLUME(settings.fruitjamVolumeLevel);
@@ -6702,12 +6612,10 @@ void menu(const char *title, char *errorMessage, bool isFatal, bool showSplash, 
         return;
     }
 #endif
-#if !HSTX
-    int margintop = dvi_->getBlankSettings().top;
-    int marginbottom = dvi_->getBlankSettings().bottom;
+    int margintop = 0, marginbottom = 0;
+    Frens::Video::marginsSuspend(margintop, marginbottom);
+#if FRENS_VIDEO_HAS_MARGINS
     printf("Top margin: %d, bottom margin: %d\n", margintop, marginbottom);
-    dvi_->getBlankSettings().top = 0;
-    dvi_->getBlankSettings().bottom = 0;
 #endif
     scaleMode8_7_ = Frens::applyScreenMode(ScreenMode::NOSCANLINE_1_1);
     abSwapped = 1; // Swap A and B buttons, so menu is consistent across different emulators
@@ -7278,16 +7186,7 @@ void menu(const char *title, char *errorMessage, bool isFatal, bool showSplash, 
     FrensSettings::savesettings();
      // Reset the screen mode to the original settings
     scaleMode8_7_ = Frens::applyScreenMode(settings.screenMode);
-#if !HSTX
-   
-    // Do not reset the margins when framebuffer is used, this will lock up the display driver
-    // Margins will be handled by the framebuffer.
-    if (!Frens::isFrameBufferUsed())
-    {
-        dvi_->getBlankSettings().top = margintop;
-        dvi_->getBlankSettings().bottom = marginbottom;
-    }
-#endif
+    Frens::Video::marginsRestore(margintop, marginbottom);
     // When PSRAM is not enabled, we need to reboot the system to start the emulator with the selected rom. In this case
     // a reboot is neccessary to avoid lockups.
     // If PSRAM is enabled, the rom is already loaded in PSRAM and the emulator will start the rom directly and we don't need to reboot.

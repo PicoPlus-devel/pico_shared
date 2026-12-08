@@ -28,6 +28,7 @@ static inline void display_frame_end(void) {}
 #endif
 #include "carousel.h"
 #include "FrensFonts.h"
+#include "frens_pixel.h"
 
 #include <string.h>
 
@@ -332,13 +333,9 @@ int carouselFrame(const CarouselPort &p, uint32_t buttons)
 
 // --- Drawing ---------------------------------------------------------------------
 
-static inline uint16_t pack(int r, int g, int b)
+static inline uint16_t pack(int r, int g, int b) // r, g and b 0-255
 {
-#if HSTX
-    return (uint16_t)(((r >> 3) << 10) | ((g >> 3) << 5) | (b >> 3));
-#else
-    return (uint16_t)(((r >> 4) << 8) | ((g >> 4) << 4) | (b >> 4));
-#endif
+    return FRENS_RGB(r, g, b);
 }
 
 // A picture pixel of a game not selected: grey, a quarter darker

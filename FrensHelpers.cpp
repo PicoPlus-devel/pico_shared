@@ -2960,11 +2960,7 @@ const char *storage_get_flash_manufacturer_name(uint8_t manufacturerId)
                 // Go past the 4 byte header
                 f_lseek(&fil, 4);
                 UINT br;
-#if !HSTX
-                fr = f_read(&fil, framebuffer, filesize - 4, &br);
-#else
-                fr = f_read(&fil, hstx_getframebuffer(), filesize - 4, &br);
-#endif
+                fr = f_read(&fil, Video::fbBase(), filesize - 4, &br);
 
                 if (fr != FR_OK || br != filesize - 4)
                 {
@@ -2996,11 +2992,7 @@ const char *storage_get_flash_manufacturer_name(uint8_t manufacturerId)
             return;
         }
         printf("Loading default overlay %dx%d\n", width, height);
-#if !HSTX
-        memcpy(framebuffer, overlay + 4, width * height * sizeof(WORD));
-#else
-        memcpy(hstx_getframebuffer(), overlay + 4, width * height * sizeof(WORD));
-#endif
+        memcpy(Video::fbBase(), overlay + 4, width * height * sizeof(WORD));
 #endif
     }
     uint32_t getCrcOfLoadedRom()
