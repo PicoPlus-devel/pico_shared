@@ -65,7 +65,7 @@ enum
     REEL_BLINK,
 };
 
-// 8 bytes, less than the variables of the text menus it replaces: the ports
+// 12 bytes, less than the variables of the text menus it replaces: the ports
 // are short of SRAM
 static struct
 {
@@ -73,16 +73,17 @@ static struct
     int16_t count;       // frames without input; while the reel runs what is
                          // still to go, pixels or with two games steps: it
                          // stops on its target by this count alone
-    uint32_t n : 6;      // listed sets
-    uint32_t sel : 6;    // the selected one, an index into them
+    uint32_t n : 9;      // listed sets
+    uint32_t sel : 9;    // the selected one, an index into them
     uint32_t prev : 5;   // last frame's CAROUSEL_UP .. CAROUSEL_PLAY
     uint32_t reel : 2;   // REEL_SPIN, REEL_BLINK or 0
     uint32_t dirty : 3;  // DIRTY_*
-    uint32_t frames : 7; // the reel's frames; three games or more: while it
+    uint8_t frames : 7;  // the reel's frames; three games or more: while it
                          // spins, its full speed in pixels a frame
 } cs;
-static_assert(sizeof(cs) == 8, "the carousel's state");
-static_assert(CAROUSEL_MAX_GAMES < 64, "cs.n");
+static_assert(sizeof(cs) == 12, "the carousel's state");
+static_assert(CAROUSEL_MAX_GAMES < 512, "cs.n");
+static_assert((uint32_t)CAROUSEL_MAX_GAMES * SLOT_H < 65536u, "cs.offset: the list's rows");
 
 // The selected game shows grey: the blink's off phases
 static bool blinkOff()
@@ -321,12 +322,12 @@ int carouselFrame(const CarouselPort &p, uint32_t buttons)
         }
     }
 
-    if ((pressed & CAROUSEL_PLAY) || ++cs.count >= p.timeoutFrames)
+    if ((pressed & CAROUSEL_PLAY) || (p.timeoutFrames > 0 && ++cs.count >= p.timeoutFrames))
     {
         cs.count = 0;
         return setAt(p, cs.sel);
     }
-    if (secsLeft(p.timeoutFrames) != secs)
+    if (p.timeoutFrames > 0 && secsLeft(p.timeoutFrames) != secs)
         cs.dirty |= DIRTY_FOOTER;
     return -1;
 }
@@ -558,7 +559,7 @@ void carouselRender(const CarouselPort &p)
     {
         char buf[20];
         const char *right = nullptr;
-        if (!cs.reel)
+        if (!cs.reel && p.timeoutFrames > 0)
         {
             // "Starts in 10 s"
             const int s = secsLeft(p.timeoutFrames);

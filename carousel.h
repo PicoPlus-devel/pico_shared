@@ -9,7 +9,7 @@
  * game menu (galagino/gal_menu.c).
  *
  * UP/DOWN moves a game, LEFT/RIGHT a page of three, PLAY starts the selected
- * game; after timeoutFrames without input it starts by itself. In
+ * game; after timeoutFrames without input (unless 0) it starts by itself. In
  * pico-bootLoader's attract mode carouselAttract() runs the list on like a
  * reel to the game attract mode picked, which blinks and starts. A button
  * stops the reel on the game in the middle.
@@ -17,7 +17,7 @@
  * It draws on the 320x240 menu canvas through the port's line(y), only what
  * changed, top to bottom: call carouselRender() at the start of a frame, right
  * after the frame's pace, and it stays ahead of the scan-out. It keeps no
- * buffers; its state is 8 bytes, the pictures and the port's table are in
+ * buffers; its state is 12 bytes, the pictures and the port's table are in
  * flash. A port adds carousel.cpp to its own sources: pico_shared does not
  * build it for every emulator.
  *
@@ -39,7 +39,7 @@
 
 #define CAROUSEL_PIC_W 128 // the picture box; an upright picture is 72 wide
 #define CAROUSEL_PIC_H 96
-#define CAROUSEL_MAX_GAMES 63
+#define CAROUSEL_MAX_GAMES 511 // pico-neogeo: a card of Darksoft's 250 sets
 
 #if HSTX
 #define CAROUSEL_PIC(name) carousel_##name##_555
@@ -53,7 +53,7 @@ struct CarouselPort
 {
     const char *header;                   // the program name, at the top
     int count;                            // sets in the port's table
-    int timeoutFrames;                    // without input: the selected game starts
+    int timeoutFrames;                    // without input: the selected game starts (0: never)
     bool (*listed)(int set);              // complete on the card
     const uint16_t *(*picture)(int set);  // {w, h, pixels}, or nullptr: none
     const char *(*title)(int set);        // word-wrapped to three lines of 20
