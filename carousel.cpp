@@ -321,12 +321,12 @@ int carouselFrame(const CarouselPort &p, uint32_t buttons)
         }
     }
 
-    if ((pressed & CAROUSEL_PLAY) || ++cs.count >= p.timeoutFrames)
+    if ((pressed & CAROUSEL_PLAY) || (p.timeoutFrames > 0 && ++cs.count >= p.timeoutFrames))
     {
         cs.count = 0;
         return setAt(p, cs.sel);
     }
-    if (secsLeft(p.timeoutFrames) != secs)
+    if (p.timeoutFrames > 0 && secsLeft(p.timeoutFrames) != secs)
         cs.dirty |= DIRTY_FOOTER;
     return -1;
 }
@@ -562,7 +562,7 @@ void carouselRender(const CarouselPort &p)
     {
         char buf[20];
         const char *right = nullptr;
-        if (!cs.reel)
+        if (!cs.reel && p.timeoutFrames > 0)
         {
             // "Starts in 10 s"
             const int s = secsLeft(p.timeoutFrames);

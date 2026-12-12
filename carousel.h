@@ -9,7 +9,7 @@
  * game menu (galagino/gal_menu.c).
  *
  * UP/DOWN moves a game, LEFT/RIGHT a page of three, PLAY starts the selected
- * game; after timeoutFrames without input it starts by itself. In
+ * game; after timeoutFrames without input (unless 0) it starts by itself. In
  * pico-bootLoader's attract mode carouselAttract() runs the list on like a
  * reel to the game attract mode picked, which blinks and starts. A button
  * stops the reel on the game in the middle.
@@ -53,7 +53,7 @@ struct CarouselPort
 {
     const char *header;                   // the program name, at the top
     int count;                            // sets in the port's table
-    int timeoutFrames;                    // without input: the selected game starts
+    int timeoutFrames;                    // without input: the selected game starts (0: never)
     bool (*listed)(int set);              // complete on the card
     const uint16_t *(*picture)(int set);  // {w, h, pixels}, or nullptr: none
     const char *(*title)(int set);        // word-wrapped to three lines of 20
