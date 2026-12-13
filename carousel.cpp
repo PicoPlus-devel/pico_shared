@@ -51,6 +51,14 @@ static inline void display_frame_end(void) {}
 #define REEL_TICK 6           // two games: frames a game, before it slows down
 #define BLINK_FRAMES 72       // four blinks of 16 frames
 
+// A direction held this long after its press scrolls on fast, the selection
+// the game in the middle: UP/DOWN a game, LEFT/RIGHT a page of three, in
+// FAST_FRAMES frames
+#define HOLD_FRAMES 90 // 1.5 s
+#define FAST_FRAMES 4
+#define FAST_GAME ((SLOT_H + FAST_FRAMES - 1) / FAST_FRAMES) // pixels a frame
+#define FAST_PAGE (3 * FAST_GAME)
+
 enum
 {
     DIRTY_WINDOW = 1,
@@ -66,7 +74,7 @@ enum
 };
 
 // 12 bytes, less than the variables of the text menus it replaces: the ports
-// are short of SRAM
+// are short of SRAM (hold sits in what was padding)
 static struct
 {
     uint16_t offset;     // three games or more: the list row at window row 0
@@ -80,6 +88,8 @@ static struct
     uint32_t dirty : 3;  // DIRTY_*
     uint8_t frames : 7;  // the reel's frames; three games or more: while it
                          // spins, its full speed in pixels a frame
+    uint8_t hold;        // frames a direction is held since its press (to
+                         // HOLD_FRAMES), 0: none pressed
 } cs;
 static_assert(sizeof(cs) == 12, "the carousel's state");
 static_assert(CAROUSEL_MAX_GAMES < 512, "cs.n");
@@ -284,7 +294,42 @@ int carouselFrame(const CarouselPort &p, uint32_t buttons)
     if (held)
         cs.count = 0;
 
+    // held since its press: on to HOLD_FRAMES, then fast (a button held when
+    // the carousel began has no press and does not count)
+    const uint32_t dirs = held & (CAROUSEL_UP | CAROUSEL_DOWN | CAROUSEL_LEFT | CAROUSEL_RIGHT);
+    if (pressed & dirs)
+        cs.hold = 1;
+    else if (!dirs)
+        cs.hold = 0;
+    else if (cs.hold && cs.hold < HOLD_FRAMES)
+        cs.hold++;
     const int n = cs.n;
+    if (n > 2 && cs.hold >= HOLD_FRAMES)
+    {
+        // the list runs on, the game in the middle selected; when the button
+        // is let go the scroll below settles on it
+        int v = 0;
+        if (dirs & CAROUSEL_DOWN)
+            v += FAST_GAME;
+        if (dirs & CAROUSEL_UP)
+            v -= FAST_GAME;
+        if (dirs & CAROUSEL_RIGHT)
+            v += FAST_PAGE;
+        if (dirs & CAROUSEL_LEFT)
+            v -= FAST_PAGE;
+        if (v)
+        {
+            const int len = listLen();
+            cs.offset = (uint16_t)(((cs.offset + v) % len + len) % len);
+            int r;
+            cs.sel = slotAt(WIN_H / 2, &r);
+            cs.dirty |= DIRTY_WINDOW;
+            if (p.timeoutFrames > 0 && secsLeft(p.timeoutFrames) != secs)
+                cs.dirty |= DIRTY_FOOTER;
+            return -1;
+        }
+    }
+
     int sel = cs.sel;
     if (pressed & CAROUSEL_UP)
         sel--;

@@ -9,7 +9,9 @@
  * game menu (galagino/gal_menu.c).
  *
  * UP/DOWN moves a game, LEFT/RIGHT a page of three, PLAY starts the selected
- * game; after timeoutFrames without input (unless 0) it starts by itself. In
+ * game; held for 1.5 s they scroll on fast, a game or a page every 4 frames,
+ * until let go. After timeoutFrames without input (unless 0) the selected
+ * game starts by itself. In
  * pico-bootLoader's attract mode carouselAttract() runs the list on like a
  * reel to the game attract mode picked, which blinks and starts. A button
  * stops the reel on the game in the middle.
