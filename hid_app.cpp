@@ -561,8 +561,10 @@ extern "C"
         }
     }
 
-    void tuh_hid_report_received_cb(uint8_t dev_addr,
-                                    uint8_t instance, uint8_t const *report, uint16_t len)
+    // One report: updates the pad, mouse or keyboard state. tuh_hid_report_received_cb asks
+    // for the next one.
+    static void handleHidReport(uint8_t dev_addr,
+                                uint8_t instance, uint8_t const *report, uint16_t len)
     {
         if (mouseMounted && dev_addr == mouseDevAddr && instance == mouseInstance)
         {
@@ -572,16 +574,11 @@ extern "C"
             {
                 processMouseReport(reinterpret_cast<hid_mouse_report_t const *>(report), len);
             }
-            if (!tuh_hid_receive_report(dev_addr, instance))
-            {
-                printf("Error: cannot request to receive report\r\n");
-            }
             return;
         }
         int player = getPlayerIndex(dev_addr);
         if (player < 0)
         {
-            tuh_hid_receive_report(dev_addr, instance);
             return;
         }
 
@@ -1059,7 +1056,19 @@ extern "C"
                 }
             }
         }
+    }
 
+    // TinyUSB calls this for every finished report transfer, a failed one included (len 0,
+    // for instance after missed USB frames let the controller suspend). Every path asks for
+    // the next report: a pad that is not asked again stays silent until it is plugged in
+    // again.
+    void tuh_hid_report_received_cb(uint8_t dev_addr,
+                                    uint8_t instance, uint8_t const *report, uint16_t len)
+    {
+        if (len > 0) // empty: a failed transfer, nothing to process
+        {
+            handleHidReport(dev_addr, instance, report, len);
+        }
         if (!tuh_hid_receive_report(dev_addr, instance))
         {
             printf("Error: cannot request to receive report\r\n");

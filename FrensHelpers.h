@@ -1,11 +1,7 @@
 
 #ifndef FRENSHELPERS
 #define FRENSHELPERS
-#if GPIOHSTXD0 && GPIOHSTXD1 && GPIOHSTXD2 && GPIOHSTXCK && PICO_RP2350
-#define HSTX 1
-#else
-#define HSTX 0
-#endif
+#include "frens_display.h" // HSTX, FRENS_LCD, FRENS_HDMI
 #define FRAMEBUFFERISPOSSIBLE ( !HSTX && PICO_RP2350 )
 #include <string>
 #include <algorithm>
@@ -32,11 +28,8 @@
 #ifndef PSRAM_CS_PIN
 #define PSRAM_CS_PIN 0 // 0 is no PSRAM
 #endif
-#if !HSTX
-#define FILEXTFORSEARCH ".444"
-#else
-#define FILEXTFORSEARCH ".555"
-#endif
+#include "frens_pixel.h"
+#define FILEXTFORSEARCH FRENS_ASSET_EXT // ".444" (PicoDVI) or ".555" (HDMI, LCD)
 #ifndef WIIPAD_DELAYED_START
 #define WIIPAD_DELAYED_START 0
 #endif
@@ -171,6 +164,18 @@ namespace Frens
     bool isBuiltinUsbDisabled();
     bool applyScreenMode(ScreenMode screenMode_);
     bool screenMode(int incr);
+#if FRENS_LCD
+    // True when the app offers 8:7 screen modes: the LCD then offers its own views
+    // (settings.lcd.view) in their place.
+    bool lcdViewsOffered();
+#endif
+#if LCD_ST7789
+    // Invert Colors (lcd_video_set_invert): one setting per handheld, shared by the loader and
+    // every app, in /lcd.txt as "INVERT=0" or "INVERT=1". No file or key: the build default
+    // (LCD_INVERT_COLORS). initAll() loads it before the screen starts.
+    void loadLcdSettings();
+    bool saveLcdSettings();
+#endif
     // Flashes the rom named in ROMINFOFILE into the xip flash region, unless
     // the image already there is that same rom (see recentgames.h). Only called
     // on boards without PSRAM. The declaration used to be missing swapbytes,
@@ -272,7 +277,6 @@ namespace Frens
     char *get_tag_text(const char *xml, const char *tag, char *buffer, size_t bufsize);
     void waitForVSync();
     bool romIsByteSwapped();
-    uint32_t getFrameCount();
     const char* ms_to_d_hhmmss(uint64_t ms, char* buf, size_t bufSize);
     void setClocksAndStartStdio(uint32_t cpuFreqKHz, vreg_voltage voltage);
     uint32_t storage_get_flash_jedec_id();
@@ -365,4 +369,6 @@ namespace Frens
 } // namespace Frens
 
 
+// The display layer (Frens::Video, Frens::getFrameCount): inline helpers only, see the header.
+#include "frens_video.h"
 #endif

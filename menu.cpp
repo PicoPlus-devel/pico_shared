@@ -12,12 +12,16 @@
 #include "FrensHelpers.h"
 #include "FrensFonts.h"
 #include "gamepad.h"
+#include "gpio_gamepad.h"
 #include "RomLister.h"
 #include "recentgames.h"
 #include "menu.h"
 #include "nespad.h"
 #include "wiipad.h"
 #include "menu_settings.h"
+#if LCD_ST7789
+#include "lcd_video_ext.h"
+#endif
 #include "usb_msc.h"
 #include "rtc.h"
 
@@ -159,11 +163,7 @@ const __UINT16_TYPE__ NesMenuPalette[64] = {
     CC(0xB6EAE5), CC(0xB8B8B8), CC(0x000000), CC(0x000000)};
 #endif
 // Define the artwork directory and file formats
-#if !HSTX
-#define ARTWORKFILE "/metadata/%s/images/%d/%c/%s.444"
-#else
-#define ARTWORKFILE "/metadata/%s/images/%d/%c/%s.555"
-#endif
+#define ARTWORKFILE "/metadata/%s/images/%d/%c/%s" FRENS_ASSET_EXT
 #define METADDATAFILE "/metadata/%s/descr/%c/%s.txt"
 
 int NesMenuPaletteItems = sizeof(NesMenuPalette) / sizeof(NesMenuPalette[0]);
@@ -392,12 +392,7 @@ int Menu_LoadFrame()
     nespad_read_start();
 #endif
 
-    auto count =
-#if !HSTX
-        dvi_->getFrameCounter();
-#else
-        hstx_getframecounter();
-#endif
+    auto count = Frens::Video::frameCount();
     Frens::pollHeadPhoneJack();
     auto onOff = hw_divider_s32_quotient_inlined(count, 60) & 1;
     Frens::blinkLed(onOff);
@@ -437,7 +432,7 @@ void RomSelect_PadState(DWORD *pdwPad1, bool ignorepushed = false)
     static DWORD prevButtons{};
     auto &gp = io::getCurrentGamePadState(0);
     auto &gp2 = io::getCurrentGamePadState(1);
-    uint32_t combinedButtons = gp.buttons | gp2.buttons;
+    uint32_t combinedButtons = gp.buttons | gp2.buttons | io::readGpioGamePad();
     connectedGamePadName[0] = gp.GamePadName;
     connectedGamePadName[1] = gp2.GamePadName;
     connectedGamePadShortName[0] = gp.GamePadShortName;
@@ -512,7 +507,7 @@ void RomSelect_PadState(DWORD *pdwPad1, bool ignorepushed = false)
     // SELECT no longer changes colors directly; it opens the options menu in the main loop.
     if ( p1 & SELECT )
     {
-#if HSTX
+#if FRENS_HDMI // SELECT + A puts the HDMI output in DVI mode; nothing to switch on an LCD
        //printf("SELECT pressed, opening options menu\n");
        if (pushed & A){
            
@@ -636,24 +631,9 @@ void RomSelect_DrawLine(int line, int selectedRow, int pixelsToSkip = 0)
 ///   - scanline outside imagey..imagey+h: only text (unless reserved offset for early lines).
 void drawline(int scanline, int selectedRow, int w = 0, int h = 0, uint16_t *imagebuffer = nullptr, int imagex = 0, int imagey = 0)
 {
-#if !HSTX
-    dvi::DVI::LineBuffer *b = nullptr;
-#if FRAMEBUFFERISPOSSIBLE
-    if (Frens::isFrameBufferUsed())
-    {
-        WorkLineRom = &Frens::framebuffer[scanline * SCREENWIDTH];
-    }
-    else
-    {
-#endif
-        b = dvi_->getLineBuffer();
-        WorkLineRom = b->data();
-#if FRAMEBUFFERISPOSSIBLE
-    }
-#endif
-#else
-    WorkLineRom = hstx_getlineFromFramebuffer(scanline);
-#endif // !HSTX
+    Frens::Video::Line ln;
+    Frens::Video::lineBegin(ln, scanline);
+    WorkLineRom = ln.px;
 
     auto offset = 0;
     bool validImage = (imagebuffer != nullptr) && (w > 0 && w <= SCREENWIDTH && h > 0 && h <= SCREENHEIGHT);
@@ -705,16 +685,7 @@ void drawline(int scanline, int selectedRow, int w = 0, int h = 0, uint16_t *ima
         RomSelect_DrawLine(scanline, selectedRow, offset);
     }
 
-#if !HSTX
-#if FRAMEBUFFERISPOSSIBLE
-    if (!Frens::isFrameBufferUsed())
-    {
-#endif
-        dvi_->setLineBuffer(scanline, b);
-#if FRAMEBUFFERISPOSSIBLE
-    }
-#endif
-#endif
+    Frens::Video::lineEnd(ln, scanline);
 }
 
 void putText(int x, int y, const char *text, int fgcolor, int bgcolor, bool wraplines, int offset)
@@ -931,7 +902,9 @@ inline void showhdmilabel()
 {
     short fgcolor = settingsActive ? CBLACK : settings.fgcolor;
     short bgcolor = settingsActive ? CWHITE : settings.bgcolor;
-#if HSTX
+#if FRENS_LCD
+    putText(SCREEN_COLS - 4, 0, "LCD", fgcolor, bgcolor);
+#elif HSTX
     if (video_output_get_dvi_mode())
     {
         putText(SCREEN_COLS - 4, 0, "DVI", fgcolor, bgcolor);
@@ -1054,12 +1027,10 @@ void waitForNoButtonPress()
 }
 void menuPumpBlankFrames(int count)
 {
-#if !HSTX
-    int margintop = dvi_->getBlankSettings().top;
-    int marginbottom = dvi_->getBlankSettings().bottom;
+    int margintop = 0, marginbottom = 0;
+    Frens::Video::marginsSuspend(margintop, marginbottom);
+#if FRENS_VIDEO_PICODVI
     scaleMode8_7_ = Frens::applyScreenMode(ScreenMode::NOSCANLINE_1_1);
-    dvi_->getBlankSettings().top = 0;
-    dvi_->getBlankSettings().bottom = 0;
 #endif
     for (int i = 0; i < count; i++)
     {
@@ -1087,17 +1058,10 @@ void menuPumpBlankFrames(int count)
 #endif
         Menu_LoadFrame();
     }
-#if !HSTX
-    scaleMode8_7_ = Frens::applyScreenMode(settings.screenMode);
-    // Reset the screen mode to the original settings
-    // Do not reset the margins when framebuffer is used, this will lock up the display driver
-    // Margins will be handled by the framebuffer.
-    if (!Frens::isFrameBufferUsed())
-    {
-        dvi_->getBlankSettings().top = margintop;
-        dvi_->getBlankSettings().bottom = marginbottom;
-    }
+#if FRENS_VIDEO_PICODVI
+    scaleMode8_7_ = Frens::applyScreenMode(settings.screenMode); // back to the original screen mode
 #endif
+    Frens::Video::marginsRestore(margintop, marginbottom);
 }
 
 static inline int centerColClamped(int textLen)
@@ -2921,12 +2885,7 @@ bool showSaveStateMenu(int (*savestatefunc)(const char *path), int (*loadstatefu
     screenBuffer = (charCell *)Frens::f_malloc(screenbufferSize);
     menuApplyOverscan(settings.flags.menuOverscan);
     auto crc = Frens::getCrcOfLoadedRom();
-#if !HSTX
-    margintop = dvi_->getBlankSettings().top;
-    marginbottom = dvi_->getBlankSettings().bottom;
-    dvi_->getBlankSettings().top = 0;
-    dvi_->getBlankSettings().bottom = 0;
-#endif
+    Frens::Video::marginsSuspend(margintop, marginbottom);
     scaleMode8_7_ = Frens::applyScreenMode(ScreenMode::NOSCANLINE_1_1);
     getAutoSaveStatePath(tmppath, sizeof(tmppath));
     bool autosaveFileExists = Frens::fileExists(tmppath);
@@ -3408,13 +3367,7 @@ bool showSaveStateMenu(int (*savestatefunc)(const char *path), int (*loadstatefu
     waitForNoButtonPress();
 
     scaleMode8_7_ = Frens::applyScreenMode(settings.screenMode);
-#if !HSTX
-    if (!Frens::isFrameBufferUsed())
-    {
-        dvi_->getBlankSettings().top = margintop;
-        dvi_->getBlankSettings().bottom = marginbottom;
-    }
-#endif
+    Frens::Video::marginsRestore(margintop, marginbottom);
     Frens::PaceFrames60fps(true, true);
     //Frens::waitForVSync();
     printf("Exiting save state menu.\n");
@@ -4090,14 +4043,7 @@ static bool menuScreenBegin(int *margintop, int *marginbottom)
     screenBuffer = (charCell *)Frens::f_malloc(screenbufferSize);
     if (!screenBuffer) return false;
     menuApplyOverscan(settings.flags.menuOverscan);
-#if !HSTX
-    *margintop = dvi_->getBlankSettings().top;
-    *marginbottom = dvi_->getBlankSettings().bottom;
-    dvi_->getBlankSettings().top = 0;
-    dvi_->getBlankSettings().bottom = 0;
-#else
-    (void)margintop; (void)marginbottom;
-#endif
+    Frens::Video::marginsSuspend(*margintop, *marginbottom);
     scaleMode8_7_ = Frens::applyScreenMode(ScreenMode::NOSCANLINE_1_1);
     return true;
 }
@@ -4108,15 +4054,7 @@ static void menuScreenEnd(int margintop, int marginbottom, bool restoreMode)
     screenBuffer = nullptr;
     if (restoreMode)
         scaleMode8_7_ = Frens::applyScreenMode(settings.screenMode);
-#if !HSTX
-    if (!Frens::isFrameBufferUsed())
-    {
-        dvi_->getBlankSettings().top = margintop;
-        dvi_->getBlankSettings().bottom = marginbottom;
-    }
-#else
-    (void)margintop; (void)marginbottom;
-#endif
+    Frens::Video::marginsRestore(margintop, marginbottom);
 }
 
 bool menuConfirmPrompt(const char *line1, const char *line2, const char *line3)
@@ -4184,12 +4122,7 @@ bool menuCassettePrompt(int wantRecord)
     screenBuffer = (charCell *)Frens::f_malloc(screenbufferSize);
     if (!screenBuffer) return false;
     menuApplyOverscan(settings.flags.menuOverscan);
-#if !HSTX
-    margintop = dvi_->getBlankSettings().top;
-    marginbottom = dvi_->getBlankSettings().bottom;
-    dvi_->getBlankSettings().top = 0;
-    dvi_->getBlankSettings().bottom = 0;
-#endif
+    Frens::Video::marginsSuspend(margintop, marginbottom);
     scaleMode8_7_ = Frens::applyScreenMode(ScreenMode::NOSCANLINE_1_1);
 
     if (s_cassetteHooks->refresh) s_cassetteHooks->refresh();
@@ -4227,13 +4160,7 @@ bool menuCassettePrompt(int wantRecord)
     Frens::f_free((void *)screenBuffer);
     screenBuffer = nullptr;
     scaleMode8_7_ = Frens::applyScreenMode(settings.screenMode);
-#if !HSTX
-    if (!Frens::isFrameBufferUsed())
-    {
-        dvi_->getBlankSettings().top = margintop;
-        dvi_->getBlankSettings().bottom = marginbottom;
-    }
-#endif
+    Frens::Video::marginsRestore(margintop, marginbottom);
     return ok;
 }
 
@@ -4295,12 +4222,9 @@ int showSettingsMenu(bool calledFromGame)
 #endif
 #endif
         menuApplyOverscan(settings.flags.menuOverscan);
-#if !HSTX
-        margintop = dvi_->getBlankSettings().top;
-        marginbottom = dvi_->getBlankSettings().bottom;
+        Frens::Video::marginsSuspend(margintop, marginbottom);
+#if FRENS_VIDEO_HAS_MARGINS
         printf("Top margin: %d, bottom margin: %d\n", margintop, marginbottom);
-        dvi_->getBlankSettings().top = 0;
-        dvi_->getBlankSettings().bottom = 0;
 #endif
         scaleMode8_7_ = Frens::applyScreenMode(ScreenMode::NOSCANLINE_1_1);
     }
@@ -4315,6 +4239,13 @@ int showSettingsMenu(bool calledFromGame)
     struct settings &working = *workingDyn; // keep existing code unchanged (reference alias)
     const bool psramOffInFlash = Frens::isPsramDisabledBySetting();
     bool workingPsramOff = psramOffInFlash; // not in settings: it lives in FlashParams
+#if LCD_ST7789
+    // Not in settings either: one value per handheld, in /lcd.txt. A change shows at once;
+    // SAVE writes the file, leaving otherwise puts the saved value back.
+    const bool invertSaved = lcd_video_get_invert();
+    bool workingInvert = invertSaved;
+    bool invertKeep = invertSaved;
+#endif
     // Ensure current screenMode is valid; if not, pick first available
 #if !HSTX
     {
@@ -4379,6 +4310,34 @@ int showSettingsMenu(bool calledFromGame)
             }
             continue;
         }
+#if FRENS_LCD
+        // Tear-free display takes the place of Scanlines, right under Screen Mode: it is appended
+        // at the end of the enum, but it is a display option. Apps that present their frames
+        // (display_sync.h) make it visible.
+        if (i == MOPT_SCANLINES && g_settings_visibility[MOPT_TEAR_FREE] > 0)
+        {
+            visibleIndices[visibleCount++] = MOPT_TEAR_FREE;
+        }
+#if LCD_ST7789
+        // Invert Colors follows, in every app and in game too. Forced visible, as the apps'
+        // g_settings_visibility tables do not list it.
+        if (i == MOPT_SCANLINES)
+        {
+            visibleIndices[visibleCount++] = MOPT_LCD_INVERT;
+        }
+        if (i == MOPT_LCD_INVERT) continue; // listed under Screen Mode above
+#endif
+        // Nothing to choose on an LCD (settings.cpp applyDisplayConstraints): no HDMI signal,
+        // scanlines or overscan, and the DAC is the only sound output. Screen Mode offers the
+        // LCD's own views, for apps with 8:7 modes. Only the option itself is left out: the
+        // entries listed after it (Tate mode and the palette after Scanline Type) stay.
+        const bool lcdHidden = (i == MOPT_SCREENMODE && !Frens::lcdViewsOffered()) || i == MOPT_SCANLINES ||
+                               i == MOPT_SCANLINE_TYPE || i == MOPT_DISPLAY_MODE || i == MOPT_EXTERNAL_AUDIO ||
+                               i == MOPT_MENU_OVERSCAN;
+#else
+        const bool lcdHidden = false;
+#endif
+        if (i == MOPT_TEAR_FREE) continue;      // LCD only, listed under Screen Mode above
         if (i == MOPT_SPRITE_LIMIT) continue;  // already handled above
         if (i == MOPT_RECENT_GAMES) continue;  // already handled above
         if (i == MOPT_MENU_OVERSCAN) continue; // listed with the menu colors, below
@@ -4407,7 +4366,7 @@ int showSettingsMenu(bool calledFromGame)
         // because loading a cartridge resets every drive. In-game only.
         if (i == MOPT_DISK && !calledFromGame) continue;
         // -1 is always hidden
-        if (g_settings_visibility[i] >= 0 && !overclockHidden)
+        if (g_settings_visibility[i] >= 0 && !overclockHidden && !lcdHidden)
         {
             if (g_settings_visibility[i] || (i == MenuSettingsIndex::MOPT_EXIT_GAME || i == MenuSettingsIndex::MOPT_SAVE_RESTORE_STATE || i == MenuSettingsIndex::MOPT_RESET_GAME) && calledFromGame)
             {
@@ -4417,12 +4376,12 @@ int showSettingsMenu(bool calledFromGame)
         // Overscan in menu goes right after the menu colors: it is appended at the end
         // of the enum, but it belongs with them. Forced visible for the same reason as
         // MOPT_RECENT_GAMES above; only -1 hides it.
-        if (i == MOPT_FONT_BACK_COLOR && g_settings_visibility[MOPT_MENU_OVERSCAN] >= 0)
+        if (i == MOPT_FONT_BACK_COLOR && g_settings_visibility[MOPT_MENU_OVERSCAN] >= 0 && !FRENS_LCD)
         {
             visibleIndices[visibleCount++] = MOPT_MENU_OVERSCAN;
         }
         // Tate mode goes right under Scanline Type, whether or not that one is shown
-        // (PicoDVI builds hide it): it is appended at the end of the enum, but it is a
+        // (PicoDVI and LCD builds hide it): it is appended at the end of the enum, but it is a
         // display option. Only vertical arcade games show it.
         if (i == MOPT_SCANLINE_TYPE && g_settings_visibility[MOPT_TATE_MODE] > 0)
         {
@@ -4680,6 +4639,21 @@ int showSettingsMenu(bool calledFromGame)
             case MenuSettingsIndex::MOPT_SCREENMODE:
             {
                 label = "Screen Mode";
+#if FRENS_LCD
+                // The LCD's own views (settings.lcd.view) in place of the HDMI modes
+                switch (working.lcd.view)
+                {
+                case (uint8_t)LcdView::ASPECT_8_7:
+                    value = "8:7";
+                    break;
+                case (uint8_t)LcdView::FULL_WIDTH:
+                    value = "FULL WIDTH";
+                    break;
+                default:
+                    value = "ORIGINAL";
+                    break;
+                }
+#else
                 switch (working.screenMode)
                 {
                 case ScreenMode::SCANLINE_1_1:
@@ -4703,6 +4677,7 @@ int showSettingsMenu(bool calledFromGame)
                 {
                     value = "None"; // fallback when all disabled
                 }
+#endif
                 break;
             }
             case MenuSettingsIndex::MOPT_SCANLINES:
@@ -4902,6 +4877,20 @@ int showSettingsMenu(bool calledFromGame)
                 value = working.flags.frameSkip ? "ON" : "OFF";
                 break;
             }
+            case MenuSettingsIndex::MOPT_TEAR_FREE:
+            {
+                label = "Tear-free Display";
+                value = working.lcd.tearFree ? "ON" : "OFF";
+                break;
+            }
+#if LCD_ST7789
+            case MenuSettingsIndex::MOPT_LCD_INVERT:
+            {
+                label = "Invert Colors";
+                value = workingInvert ? "ON" : "OFF";
+                break;
+            }
+#endif
             case MenuSettingsIndex::MOPT_RAPID_FIRE_ON_A:
             {
                 if (strcmp(buttonLabel1, "B") == 0)
@@ -5196,7 +5185,12 @@ int showSettingsMenu(bool calledFromGame)
             }
             else
             {
-                putText(0, helpRowScreen, g_settings_descriptions[helpOpt], CBLACK, CWHITE);
+                const char *d = g_settings_descriptions[helpOpt];
+#if FRENS_LCD
+                if (helpOpt == MOPT_SCREENMODE)
+                    d = "How the game picture fills the screen"; // the LCD's views, no scanlines
+#endif
+                putText(0, helpRowScreen, d, CBLACK, CWHITE);
             }
         }
         else
@@ -5259,6 +5253,9 @@ int showSettingsMenu(bool calledFromGame)
     {
         // Always redraw before reading pad state (requested behavior)
         settingsChanged = (memcmp(&working, &settings, sizeof(settings)) != 0) || workingPsramOff != psramOffInFlash;
+#if LCD_ST7789
+        settingsChanged = settingsChanged || workingInvert != invertSaved;
+#endif
         // the emulator's own settings too (SAVE*), which are not in `working`
         for (int k = 0; k < s_emuOptionCount && !settingsChanged; ++k)
         {
@@ -5479,6 +5476,12 @@ int showSettingsMenu(bool calledFromGame)
                     }
                     case MOPT_SCREENMODE:
                     {
+#if FRENS_LCD
+                        // The LCD's own views; the screen mode follows (settings.cpp)
+                        constexpr int kViews = (int)LcdView::COUNT;
+                        working.lcd.view = (uint8_t)((working.lcd.view + kViews + (right ? 1 : -1)) % kViews);
+                        working.screenMode = working.lcd.view == (uint8_t)LcdView::ORIGINAL ? ScreenMode::NOSCANLINE_1_1 : ScreenMode::NOSCANLINE_8_7;
+#else
                         // Filter cycling: skip unavailable modes using enumeration order (0..3)
                         int cur = static_cast<int>(working.screenMode);
                         // Count available modes
@@ -5516,6 +5519,12 @@ int showSettingsMenu(bool calledFromGame)
                         }
                         if (working.screenMode == ScreenMode::SCANLINE_8_7)
                             working.scanlineType = (uint8_t)ScanlineType::SIMPLE;
+#endif
+                        break;
+                    }
+                    case MOPT_TEAR_FREE:
+                    {
+                        working.lcd.tearFree = !working.lcd.tearFree;
                         break;
                     }
                     case MOPT_SCANLINES:
@@ -5586,6 +5595,12 @@ int showSettingsMenu(bool calledFromGame)
                     case MOPT_DISABLE_PSRAM:
                         workingPsramOff = !workingPsramOff;
                         break;
+#if LCD_ST7789
+                    case MOPT_LCD_INVERT:
+                        workingInvert = !workingInvert;
+                        lcd_video_set_invert(workingInvert); // shown at once
+                        break;
+#endif
                     case MOPT_FM_AUDIO:
                         working.flags.useFM = !working.flags.useFM;
                         break;
@@ -5867,6 +5882,11 @@ int showSettingsMenu(bool calledFromGame)
         strcpy(working.currentDir, settings.currentDir);
         settings = working;
         FrensSettings::savesettings();
+#if LCD_ST7789
+        if (workingInvert != invertSaved)
+            Frens::saveLcdSettings();
+        invertKeep = workingInvert;
+#endif
         for (int k = 0; k < s_emuOptionCount; ++k)
         {
             if (s_emuOptions[k].set)
@@ -5905,6 +5925,10 @@ int showSettingsMenu(bool calledFromGame)
     }
     // Drop the preview: the saved value if SAVE was chosen, the old one otherwise.
     menuApplyOverscan(settings.flags.menuOverscan);
+#if LCD_ST7789
+    if (lcd_video_get_invert() != invertKeep)
+        lcd_video_set_invert(invertKeep);
+#endif
     Frens::f_free(workingDyn);
     // restore contents of swap file back to altScreenbuffer when not nullptr
     if (calledFromGame)
@@ -5917,15 +5941,7 @@ int showSettingsMenu(bool calledFromGame)
 
       
         scaleMode8_7_ = Frens::applyScreenMode(settings.screenMode);
-#if !HSTX
-        // Do not reset the margins when framebuffer is used, this will lock up the display driver
-        // Margins will be handled by the framebuffer.
-        if (!Frens::isFrameBufferUsed())
-        {
-            dvi_->getBlankSettings().top = margintop;
-            dvi_->getBlankSettings().bottom = marginbottom;
-        }
-#endif
+        Frens::Video::marginsRestore(margintop, marginbottom);
         // Speaker can be muted/unmuted from settings menu
         //EXT_AUDIO_MUTE_INTERNAL_SPEAKER(settings.flags.fruitJamEnableInternalSpeaker == 0);
         EXT_AUDIO_SETVOLUME(settings.fruitjamVolumeLevel);
@@ -6642,12 +6658,10 @@ void menu(const char *title, char *errorMessage, bool isFatal, bool showSplash, 
         return;
     }
 #endif
-#if !HSTX
-    int margintop = dvi_->getBlankSettings().top;
-    int marginbottom = dvi_->getBlankSettings().bottom;
+    int margintop = 0, marginbottom = 0;
+    Frens::Video::marginsSuspend(margintop, marginbottom);
+#if FRENS_VIDEO_HAS_MARGINS
     printf("Top margin: %d, bottom margin: %d\n", margintop, marginbottom);
-    dvi_->getBlankSettings().top = 0;
-    dvi_->getBlankSettings().bottom = 0;
 #endif
     scaleMode8_7_ = Frens::applyScreenMode(ScreenMode::NOSCANLINE_1_1);
     abSwapped = 1; // Swap A and B buttons, so menu is consistent across different emulators
@@ -7218,16 +7232,7 @@ void menu(const char *title, char *errorMessage, bool isFatal, bool showSplash, 
     FrensSettings::savesettings();
      // Reset the screen mode to the original settings
     scaleMode8_7_ = Frens::applyScreenMode(settings.screenMode);
-#if !HSTX
-   
-    // Do not reset the margins when framebuffer is used, this will lock up the display driver
-    // Margins will be handled by the framebuffer.
-    if (!Frens::isFrameBufferUsed())
-    {
-        dvi_->getBlankSettings().top = margintop;
-        dvi_->getBlankSettings().bottom = marginbottom;
-    }
-#endif
+    Frens::Video::marginsRestore(margintop, marginbottom);
     // When PSRAM is not enabled, we need to reboot the system to start the emulator with the selected rom. In this case
     // a reboot is neccessary to avoid lockups.
     // If PSRAM is enabled, the rom is already loaded in PSRAM and the emulator will start the rom directly and we don't need to reboot.

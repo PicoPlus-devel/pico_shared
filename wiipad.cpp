@@ -5,7 +5,23 @@
 #include "pico/stdlib.h"
 #include "hardware/i2c.h"
 #include "wiipad.h"
+#include "i2c_xfer_guard.h"
 static bool wiipad_connected = false;
+
+// One transfer with the USB console's interrupt held off (see i2c_xfer_guard.h).
+static int wii_write(const uint8_t *src, size_t len, uint timeout_us) {
+    bool g = i2c_xfer_guard_begin();
+    int r = i2c_write_timeout_us(WII_I2C, WII_ADDR, src, len, false, timeout_us);
+    i2c_xfer_guard_end(g);
+    return r;
+}
+
+static int wii_read(uint8_t *dst, size_t len, uint timeout_us) {
+    bool g = i2c_xfer_guard_begin();
+    int r = i2c_read_timeout_us(WII_I2C, WII_ADDR, dst, len, false, timeout_us);
+    i2c_xfer_guard_end(g);
+    return r;
+}
 #if FRENS_ATTRACT_APP
 // What wiipad_read() returned last: attract mode's input watch (FrensHelpers.cpp)
 // reads it instead of polling the pad itself.
@@ -30,10 +46,10 @@ void wiipad_begin(void) {
     gpio_pull_up(WII_PIN_SCL);
     uint8_t init1[] = { 0xF0, 0x55 };
     uint8_t init2[] = { 0xFB, 0x00 };
-    if ( i2c_write_timeout_us(WII_I2C, WII_ADDR, init1, 2, false, 300) == 2) {
+    if ( wii_write(init1, 2, 300) == 2) {
         sleep_ms(100);
         printf("Wii Pad first init step successful\n");
-        if ( i2c_write_timeout_us(WII_I2C, WII_ADDR, init2, 2, false, 300) == 2) {
+        if ( wii_write(init2, 2, 300) == 2) {
             sleep_ms(100);
             wiipad_connected = true;
             printf("Wii Pad initialized successfully\n");
@@ -64,9 +80,9 @@ uint16_t wiipad_read(void) {
     uint16_t v = 0;
     uint8_t req[] = { 0x00 };
     uint8_t buf[6];
-    i2c_write_timeout_us(WII_I2C, WII_ADDR, req, 1, false, 100);
+    wii_write(req, 1, 100);
     sleep_us(200);
-    if (i2c_read_timeout_us(WII_I2C, WII_ADDR, buf, sizeof buf, false, 600) == sizeof buf) {
+    if (wii_read(buf, sizeof buf, 600) == sizeof buf) {
         if (!(buf[5] & 0x01)) v |= UP;
         if (!(buf[4] & 0x40)) v |= DOWN;
         if (!(buf[5] & 0x02)) v |= LEFT;

@@ -1,5 +1,6 @@
 #include <stdio.h>
 #include <cstring>
+#include <strings.h> // strncasecmp
 #include <malloc.h>
 #include <unistd.h>
 #include <climits>
@@ -36,13 +37,14 @@
 
 #include "PicoPlusPsram.h"
 #include "vumeter.h"
-#if FRENS_ATTRACT_APP
-#include "gamepad.h"
-#endif
+#include "gpio_gamepad.h"
 #include "pwm_audio.h"
 #include "rtc.h"
 #if HSTX
 #include "progress_bar.h"
+#endif
+#if FRENS_LCD
+#include "lcd_video_ext.h"
 #endif
 
 // Pico W devices use a GPIO on the WIFI chip for the LED,
@@ -238,7 +240,7 @@ namespace Frens
     {
         if (!attractActive())
             return;
-        uint32_t in = io::getCurrentGamePadState(0).buttons | io::getCurrentGamePadState(1).buttons;
+        uint32_t in = io::getCurrentGamePadState(0).buttons | io::getCurrentGamePadState(1).buttons | io::readGpioGamePad();
         const io::KeyboardState &kb = io::getCurrentKeyboardState();
         in |= kb.modifier;
         for (int i = 0; i < 6; i++)
@@ -1012,6 +1014,12 @@ const char *storage_get_flash_manufacturer_name(uint8_t manufacturerId)
 #if !HSTX
         dvi_->setScanLine(scanLine);
 #else
+#if FRENS_LCD
+        // The LCD's own settings (settings.lcd): what the 8:7 switch below shows, and whether a
+        // game that presents its frames (display_sync.h) gets tear-free sends.
+        lcd_video_set_wide(settings.lcd.view == (uint8_t)LcdView::FULL_WIDTH ? LCD_WIDE_FULL : LCD_WIDE_8_7);
+        lcd_video_set_tear_free(settings.lcd.tearFree);
+#endif
         hstx_setScanLines(scanLine ? 1 : 0);
         hstx_setAspectRatio87(scaleMode8_7_ ? 1 : 0);
         hstx_setScanLineType(settings.scanlineType);
@@ -1019,8 +1027,77 @@ const char *storage_get_flash_manufacturer_name(uint8_t manufacturerId)
         return scaleMode8_7_;
     }
 
+#if FRENS_LCD
+    // True when the app offers 8:7 screen modes, i.e. it draws a 256 pixel wide picture: only
+    // then do the LCD's views differ.
+    bool lcdViewsOffered()
+    {
+        return g_available_screen_modes &&
+               (g_available_screen_modes[(int)ScreenMode::SCANLINE_8_7] || g_available_screen_modes[(int)ScreenMode::NOSCANLINE_8_7]);
+    }
+#endif
+
+#if LCD_ST7789
+#define LCD_SETTINGS_FILE "/lcd.txt"
+
+    void loadLcdSettings()
+    {
+        FIL *fil = (FIL *)f_malloc(sizeof(FIL)); // ~600 bytes: not on the stack
+        if (!fil)
+            return;
+        if (f_open(fil, LCD_SETTINGS_FILE, FA_READ) == FR_OK)
+        {
+            char line[40];
+            while (f_gets(line, sizeof(line), fil))
+            {
+                const char *p = line;
+                while (*p == ' ' || *p == '\t')
+                    p++;
+                if (strncasecmp(p, "INVERT", 6) != 0)
+                    continue;
+                p += 6;
+                while (*p == ' ' || *p == '\t' || *p == '=')
+                    p++;
+                if (*p == '0' || *p == '1')
+                    lcd_video_set_invert(*p == '1');
+            }
+            f_close(fil);
+        }
+        f_free(fil);
+        printf("LCD: colors %sinverted (%s)\n", lcd_video_get_invert() ? "" : "not ", LCD_SETTINGS_FILE);
+    }
+
+    bool saveLcdSettings()
+    {
+        FIL *fil = (FIL *)f_malloc(sizeof(FIL));
+        if (!fil)
+            return false;
+        bool ok = false;
+        if (f_open(fil, LCD_SETTINGS_FILE, FA_WRITE | FA_CREATE_ALWAYS) == FR_OK)
+        {
+            ok = f_puts("# Screen settings of this handheld, shared by the loader and every app.\n"
+                        "# INVERT=1: invert the colors (PicoPocket 2-inch panel), 0: do not (Royale).\n",
+                        fil) >= 0;
+            ok = f_puts(lcd_video_get_invert() ? "INVERT=1\n" : "INVERT=0\n", fil) >= 0 && ok;
+            ok = f_close(fil) == FR_OK && ok;
+        }
+        f_free(fil);
+        printf("LCD: %s %s\n", ok ? "saved" : "could not save", LCD_SETTINGS_FILE);
+        return ok;
+    }
+#endif
+
     bool screenMode(int incr)
     {
+#if FRENS_LCD
+        // On the LCD the hotkey steps through its own views (settings.lcd.view), which the
+        // settings file keeps; the screen mode follows from the view (settings.cpp).
+        if (!lcdViewsOffered())
+            return Frens::applyScreenMode(settings.screenMode);
+        constexpr int kViews = (int)LcdView::COUNT;
+        settings.lcd.view = (uint8_t)((settings.lcd.view + kViews + (incr < 0 ? -1 : 1)) % kViews);
+        settings.screenMode = settings.lcd.view == (uint8_t)LcdView::ORIGINAL ? ScreenMode::NOSCANLINE_1_1 : ScreenMode::NOSCANLINE_8_7;
+#else
         constexpr int kModeCount = 4;
         int current = static_cast<int>(settings.screenMode);
         int attempts = 0;
@@ -1038,6 +1115,7 @@ const char *storage_get_flash_manufacturer_name(uint8_t manufacturerId)
         }
 
         settings.screenMode = static_cast<ScreenMode>(current);
+#endif
         bool scaleMode8_7_ = Frens::applyScreenMode(settings.screenMode);
         FrensSettings::savesettings();
         return scaleMode8_7_;
@@ -1045,7 +1123,8 @@ const char *storage_get_flash_manufacturer_name(uint8_t manufacturerId)
 
     void toggleScanLines()
     {
-#if !HSTX
+#if !HSTX || FRENS_LCD
+        // PicoDVI keeps scanlines in the screen mode (Frens::screenMode); an LCD has none.
 #else
         switch (settings.screenMode)
         {
@@ -1859,6 +1938,11 @@ const char *storage_get_flash_manufacturer_name(uint8_t manufacturerId)
     // LED_GPIO_PIN > 0: Onboard LED on GPIO pin LED_GPIO_PIN. (Feather DVI as a different onboard led pin)
     int initLed()
     {
+#ifdef FRENS_INACTIVE_LED_PIN
+        gpio_init(FRENS_INACTIVE_LED_PIN);
+        gpio_put(FRENS_INACTIVE_LED_PIN, 1);
+        gpio_set_dir(FRENS_INACTIVE_LED_PIN, GPIO_OUT);
+#endif
 #if LED_GPIO_PIN > -1
 #if LED_GPIO_PIN > 0
         gpio_init(LED_GPIO_PIN);
@@ -1917,6 +2001,7 @@ const char *storage_get_flash_manufacturer_name(uint8_t manufacturerId)
 
     void initVintageControllers(uint32_t CPUFreqKHz)
     {
+        io::initGpioGamePad();
 #if NES_PIN_CLK != -1
         nespad_begin(0, CPUFreqKHz, NES_PIN_CLK, NES_PIN_DATA, NES_PIN_LAT, NES_PIO);
 #endif
@@ -2100,9 +2185,11 @@ const char *storage_get_flash_manufacturer_name(uint8_t manufacturerId)
             progress_bar_draw_status("Done", FP_COL_TEXT, FP_COL_BG);
             progress_bar_draw(1, 1, FP_COL_FILL, FP_COL_BG, FP_COL_TEXT);
             uint64_t until = time_us_64() + FP_DONE_MIN_US;
+#if FRENS_HDMI // an LCD shows the screen at once
             if (flashProgressVideoStartUs != 0 &&
                 until < flashProgressVideoStartUs + FP_MONITOR_LOCK_US)
                 until = flashProgressVideoStartUs + FP_MONITOR_LOCK_US;
+#endif
             sleep_until(from_us_since_boot(until));
         }
         flashProgressFill(0);
@@ -2210,6 +2297,10 @@ const char *storage_get_flash_manufacturer_name(uint8_t manufacturerId)
             dumpHeapStats("initAll/postInitSD");
             FrensSettings::loadsettings();
             dumpHeapStats("initAll/postLoadSettings");
+#if LCD_ST7789
+            // before anything starts the screen (flashrom's progress screen included)
+            loadLcdSettings();
+#endif
             // May reboot, see the function.
             reconcileSettingsWithFlashParams();
             // When a game is started from the menu, the menu will reboot the device.
@@ -2566,7 +2657,7 @@ const char *storage_get_flash_manufacturer_name(uint8_t manufacturerId)
     // mode.
     bool usbDeviceClockAcquire()
     {
-#if HSTX
+#if FRENS_HDMI
         if (!pllUsbTakenForHstx || usbClockBorrowed)
         {
             return true; // PLL_USB is already at 48 MHz
@@ -2605,7 +2696,7 @@ const char *storage_get_flash_manufacturer_name(uint8_t manufacturerId)
     // back onto it, restoring the low-jitter TMDS clock the emulator wants.
     void usbDeviceClockRelease()
     {
-#if HSTX
+#if FRENS_HDMI
         if (!usbClockBorrowed)
         {
             return;
@@ -2718,8 +2809,9 @@ const char *storage_get_flash_manufacturer_name(uint8_t manufacturerId)
         //    HSTX from PLL_USB, so the built-in USB port has no 48 MHz.
         //    initAll() then does not start a USB host on it, and USB drive
         //    mode borrows PLL_USB back (usbDeviceClockAcquire()).
-        bool hstx_ok;
         const uint32_t sys_hz = cpuFreqKHz * 1000;
+#if FRENS_HDMI
+        bool hstx_ok;
         const uint32_t target_hstx_hz = 126000000u;
         const uint32_t hstx_div = sys_hz / target_hstx_hz;
         const bool usbOnPllSys = (sys_hz % USB_CLK_HZ) == 0 && sys_hz / USB_CLK_HZ <= 16;
@@ -2761,6 +2853,7 @@ const char *storage_get_flash_manufacturer_name(uint8_t manufacturerId)
                                       target_hstx_hz,
                                       target_hstx_hz);
         }
+#endif // FRENS_HDMI: an LCD (FRENS_LCD) has no HSTX clock, and PLL_USB keeps its 48 MHz for USB
         // Keep clk_peri sourced from PLL_SYS at sys_hz. Re-routing clk_peri
         // during clock init (which an earlier revision did) caused a boot
         // loop. Peripheral drivers read clock_get_hz(clk_peri) for their own
@@ -2772,9 +2865,30 @@ const char *storage_get_flash_manufacturer_name(uint8_t manufacturerId)
                         sys_hz);
 #endif
 
+#if FRENS_USB_CDC_STDIO
+        // The console is a USB CDC port on the native connector (tusb_config.h). The device stack
+        // must be up before stdio_init_all(): stdio_usb then pumps it from a low-priority
+        // interrupt, on this core, for the rest of the run.
+        {
+            tusb_rhport_init_t dev_init = {
+                .role = TUSB_ROLE_DEVICE,
+                .speed = TUSB_SPEED_AUTO};
+            tusb_init(BOARD_TUD_RHPORT, &dev_init);
+        }
+#endif
         stdio_init_all();
+#if FRENS_USB_CDC_STDIO && defined(PICO_STDIO_USB_LOW_PRIORITY_IRQ)
+        // stdio_usb leaves its "low priority" interrupt at the default priority, the same as
+        // the PIO USB 1 ms frame timer (pio_usb_frame.c), which then cannot interrupt it. In USB
+        // drive mode that interrupt serves the computer's SD card reads and writes, which take
+        // milliseconds: the frames stop, the hub and the controllers behind it suspend after
+        // 3 ms, and their transfers fail for good. At the lowest priority every other interrupt
+        // comes first. (A printf from an interrupt that preempts it while it holds the stdio
+        // mutex is dropped at once: mutex_try_enter_block_until sees the same core as owner.)
+        irq_set_priority(PICO_STDIO_USB_LOW_PRIORITY_IRQ, PICO_LOWEST_IRQ_PRIORITY);
+#endif
         sleep_ms(50); // wait for UART to settle
-#if HSTX
+#if FRENS_HDMI
         if (!hstx_ok)
         {
             printf("HSTX clock configure failed\n");
@@ -2905,11 +3019,7 @@ const char *storage_get_flash_manufacturer_name(uint8_t manufacturerId)
                 // Go past the 4 byte header
                 f_lseek(&fil, 4);
                 UINT br;
-#if !HSTX
-                fr = f_read(&fil, framebuffer, filesize - 4, &br);
-#else
-                fr = f_read(&fil, hstx_getframebuffer(), filesize - 4, &br);
-#endif
+                fr = f_read(&fil, Video::fbBase(), filesize - 4, &br);
 
                 if (fr != FR_OK || br != filesize - 4)
                 {
@@ -2941,11 +3051,7 @@ const char *storage_get_flash_manufacturer_name(uint8_t manufacturerId)
             return;
         }
         printf("Loading default overlay %dx%d\n", width, height);
-#if !HSTX
-        memcpy(framebuffer, overlay + 4, width * height * sizeof(WORD));
-#else
-        memcpy(hstx_getframebuffer(), overlay + 4, width * height * sizeof(WORD));
-#endif
+        memcpy(Video::fbBase(), overlay + 4, width * height * sizeof(WORD));
 #endif
     }
     uint32_t getCrcOfLoadedRom()
@@ -2976,6 +3082,10 @@ const char *storage_get_flash_manufacturer_name(uint8_t manufacturerId)
         // Every application calls this once a frame, which makes it the one
         // place attract mode can watch the controls and the clock.
         attractPoll();
+#endif
+#if FRENS_LCD
+        // the LCD engine's findings (a panel found reset) on the console
+        lcd_video_poll_log();
 #endif
     }
 

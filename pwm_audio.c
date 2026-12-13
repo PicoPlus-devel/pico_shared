@@ -8,7 +8,7 @@
 #include "hardware/clocks.h"
 #include "hardware/sync.h"
 
-#define RING_SIZE 2048u                 /* stereo frames, power of two */
+#define RING_SIZE PWM_AUDIO_RING_FRAMES /* power of two */
 #define RING_MASK (RING_SIZE - 1u)
 
 static uint32_t ring[RING_SIZE];        /* duty values: left low 16 bits, right high 16 */
@@ -32,7 +32,12 @@ static void __not_in_flash_func(pwm_audio_irq)(void)
     }
     if (fill == 0)
     {
-        playing = false;                /* ran dry: hold, refill to half */
+        playing = false;
+#if PWM_AUDIO_PIN_R < 0
+        // Do not hold a nonzero duty cycle on the transistor-driven speaker
+        // when the producer pauses or we are waiting for the first samples.
+        pwm_hw->slice[slice_l].cc = 0;
+#endif
         return;
     }
     uint32_t v = ring[r & RING_MASK];
@@ -44,6 +49,16 @@ static void __not_in_flash_func(pwm_audio_irq)(void)
     if (slice_r != slice_l)
         pwm_hw->slice[slice_r].cc = (PWM_AUDIO_PIN_R & 1) ? v : swapped;
 }
+
+#if FRENS_LCD
+uint32_t __not_in_flash_func(pwm_audio_queued_frames)(void)
+{
+    // Read the consumer cursor first; either core can ask for the level.
+    const uint32_t r = rd_idx;
+    const uint32_t fill = wr_idx - r;
+    return fill <= RING_SIZE ? fill : RING_SIZE;
+}
+#endif
 
 static inline uint32_t to_duty(int s)
 {
@@ -61,7 +76,12 @@ void __not_in_flash_func(pwm_audio_push)(int left, int right)
     if (fill >= RING_SIZE * 3 / 4)
         return;                         /* producer ahead: drop this sample */
     /* left duty in the low half, right in the high half (see the irq) */
+#if PWM_AUDIO_PIN_R >= 0
     uint32_t v = to_duty(left) | (to_duty(right) << 16);
+#else
+    // One speaker: the mix of both channels at 75 %, as there is no volume setting yet.
+    uint32_t v = to_duty((left + right) * 3 / 8);
+#endif
     ring[w & RING_MASK] = v;
     w++;
     if (playing && fill < RING_SIZE / 4)
@@ -86,17 +106,27 @@ void pwm_audio_init(uint32_t sample_rate)
 #endif
     wrap_top = clock_get_hz(clk_sys) / sample_rate - 1;
     slice_l = pwm_gpio_to_slice_num(PWM_AUDIO_PIN_L);
+#if PWM_AUDIO_PIN_R >= 0
     slice_r = pwm_gpio_to_slice_num(PWM_AUDIO_PIN_R);
+#else
+    slice_r = slice_l; // one physical speaker; no second pin to configure
+#endif
     pwm_config cfg = pwm_get_default_config();
     pwm_config_set_clkdiv_int(&cfg, 1);
     pwm_config_set_wrap(&cfg, wrap_top);
     pwm_init(slice_l, &cfg, false);
     if (slice_r != slice_l)
         pwm_init(slice_r, &cfg, false);
+#if PWM_AUDIO_PIN_R >= 0
     pwm_set_gpio_level(PWM_AUDIO_PIN_L, wrap_top / 2);
-    pwm_set_gpio_level(PWM_AUDIO_PIN_R, wrap_top / 2);
+#else
+    pwm_set_gpio_level(PWM_AUDIO_PIN_L, 0);
+#endif
     gpio_set_function(PWM_AUDIO_PIN_L, GPIO_FUNC_PWM);
+#if PWM_AUDIO_PIN_R >= 0
+    pwm_set_gpio_level(PWM_AUDIO_PIN_R, wrap_top / 2);
     gpio_set_function(PWM_AUDIO_PIN_R, GPIO_FUNC_PWM);
+#endif
     wr_idx = rd_idx = 0;
     playing = false;
     pwm_clear_irq(slice_l);

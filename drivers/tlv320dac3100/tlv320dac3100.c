@@ -17,6 +17,7 @@
 #include "hardware/i2c.h"
 #include "hardware/gpio.h"
 #include "i2c_bus_recovery.h"
+#include "i2c_xfer_guard.h"
 
 #include <stdio.h>
 
@@ -67,8 +68,10 @@ static void write_register(uint8_t reg, uint8_t value)
 {
     for (int attempt = 1; attempt <= XFER_RETRIES; attempt++) {
         uint8_t buf[2] = { reg, value };
+        bool g = i2c_xfer_guard_begin();
         int res = i2c_write_timeout_us(I2C_PORT, DAC_I2C_ADDR, buf, sizeof(buf),
                                        /* nostop */ false, 1000);
+        i2c_xfer_guard_end(g);
         busy_wait_us(XFER_GAP_US);
         if (res == 2) {
             break;
@@ -85,15 +88,19 @@ static uint8_t read_register(uint8_t reg)
     uint8_t buf[1] = { reg };
     for (int attempt = 1; attempt <= XFER_RETRIES; attempt++) {
         buf[0] = reg;
+        /* Write and read are one transaction (repeated start): guard both. */
+        bool g = i2c_xfer_guard_begin();
         int res = i2c_write_timeout_us(I2C_PORT, DAC_I2C_ADDR, buf, sizeof(buf),
                                        /* nostop */ true, 1000);
         if (res != 1) {
+            i2c_xfer_guard_end(g);
             busy_wait_us(XFER_GAP_US);
             log_i2c_fail("i2c_write_timeout", res, attempt);
             continue;
         }
         res = i2c_read_timeout_us(I2C_PORT, DAC_I2C_ADDR, buf, sizeof(buf),
                                   /* nostop */ false, 1000);
+        i2c_xfer_guard_end(g);
         busy_wait_us(XFER_GAP_US);
         if (res == 1) {
             break;

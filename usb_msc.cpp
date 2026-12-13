@@ -11,6 +11,14 @@
 #include "diskio.h"
 #include "FrensHelpers.h"
 
+#ifndef FRENS_USB_CDC_STDIO
+#define FRENS_USB_CDC_STDIO 0
+#endif
+#if FRENS_USB_CDC_STDIO
+// usb_descriptors.c: the configuration the host is offered, console only or console + SD card
+extern "C" volatile bool frens_usb_msc_on;
+#endif
+
 // The SCSI callbacks below talk to the card through the FatFs block layer in
 // drivers/pico_fatfs/tf_card.c, not through FatFs itself: the PC owns the
 // filesystem while we are mounted, so going through f_read/f_write would only
@@ -76,12 +84,51 @@ namespace
 
 namespace Frens
 {
+#if FRENS_USB_CDC_STDIO
+    // The device stack runs from boot as the console (tusb_config.h) and is pumped by the SDK's
+    // stdio_usb interrupt. Drive mode only changes what it offers: off the bus, the SD card
+    // added to the configuration, back on the bus, and the host enumerates the console and the
+    // card. The console disappears for about a second each way.
+    static void reenumerate(bool msc)
+    {
+        tud_disconnect();
+        sleep_ms(300); // long enough for any host to see the device leave
+        frens_usb_msc_on = msc;
+        tud_connect();
+    }
+#endif
+
     bool usbMscBegin()
     {
         if (deviceActive)
         {
             return true;
         }
+#if FRENS_USB_CDC_STDIO
+        {
+            DWORD sectors = 0;
+            if (disk_ioctl(MSC_DRIVE, GET_SECTOR_COUNT, &sectors) != RES_OK || sectors == 0)
+            {
+                printf("usbMscBegin: cannot read sector count\n");
+                return false;
+            }
+            blockCount = (uint32_t)sectors;
+            printf("USB drive mode: %lu blocks of %d bytes; the console reconnects\n", (unsigned long)blockCount,
+                   MSC_BLOCK_SIZE);
+            Frens::unmountSDCard();
+            tud_disconnect();
+            sleep_ms(300);
+            hostMounted = false;
+            hostSuspended = false;
+            mediaDirty = false;
+            everConnected = false;
+            ejected = false;
+            deviceActive = true;
+            frens_usb_msc_on = true;
+            tud_connect();
+            return true;
+        }
+#endif
 
         // Size the card before touching anything else: if this fails there is
         // nothing to advertise and the caller must stay out of the screen.
@@ -178,6 +225,15 @@ namespace Frens
         // Push anything the card is still holding before we pull the port.
         disk_ioctl(MSC_DRIVE, CTRL_SYNC, 0);
 
+#if FRENS_USB_CDC_STDIO
+        deviceActive = false;
+        reenumerate(false);
+        hostMounted = false;
+        hostSuspended = false;
+        Frens::remountSDCard();
+        printf("USB drive mode ended\n");
+        return;
+#endif
 #if CFG_TUH_RPI_PIO_USB
         // Detach from the bus and silence the controller, but leave the stack
         // initialised - see the comment on deviceInited. With the pull-up gone
@@ -216,10 +272,12 @@ namespace Frens
 
     void usbMscTask()
     {
+#if !FRENS_USB_CDC_STDIO // there the stdio_usb interrupt pumps the stack; calling it here too would re-enter it
         if (deviceActive)
         {
             tud_task();
         }
+#endif
     }
 
     bool usbMscHostConnected()

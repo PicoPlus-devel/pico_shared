@@ -17,14 +17,18 @@
  */
 #ifdef CAROUSEL_HOST
 #include "carousel_host.h"
+static inline bool display_frame_begin(void) { return true; }
+static inline void display_frame_end(void) {}
 #else
 #include "FrensHelpers.h"
+#include "display_sync.h"
 #if !PICO_RP2350
 #error "carousel.cpp is for RP2350 builds only"
 #endif
 #endif
 #include "carousel.h"
 #include "FrensFonts.h"
+#include "frens_pixel.h"
 
 #include <string.h>
 
@@ -47,6 +51,14 @@
 #define REEL_TICK 6           // two games: frames a game, before it slows down
 #define BLINK_FRAMES 72       // four blinks of 16 frames
 
+// A direction held this long after its press scrolls on fast, the selection
+// the game in the middle: UP/DOWN a game, LEFT/RIGHT a page of three, in
+// FAST_FRAMES frames
+#define HOLD_FRAMES 90 // 1.5 s
+#define FAST_FRAMES 4
+#define FAST_GAME ((SLOT_H + FAST_FRAMES - 1) / FAST_FRAMES) // pixels a frame
+#define FAST_PAGE (3 * FAST_GAME)
+
 enum
 {
     DIRTY_WINDOW = 1,
@@ -61,24 +73,27 @@ enum
     REEL_BLINK,
 };
 
-// 8 bytes, less than the variables of the text menus it replaces: the ports
-// are short of SRAM
+// 12 bytes, less than the variables of the text menus it replaces: the ports
+// are short of SRAM (hold sits in what was padding)
 static struct
 {
     uint16_t offset;     // three games or more: the list row at window row 0
     int16_t count;       // frames without input; while the reel runs what is
                          // still to go, pixels or with two games steps: it
                          // stops on its target by this count alone
-    uint32_t n : 6;      // listed sets
-    uint32_t sel : 6;    // the selected one, an index into them
+    uint32_t n : 9;      // listed sets
+    uint32_t sel : 9;    // the selected one, an index into them
     uint32_t prev : 5;   // last frame's CAROUSEL_UP .. CAROUSEL_PLAY
     uint32_t reel : 2;   // REEL_SPIN, REEL_BLINK or 0
     uint32_t dirty : 3;  // DIRTY_*
-    uint32_t frames : 7; // the reel's frames; three games or more: while it
+    uint8_t frames : 7;  // the reel's frames; three games or more: while it
                          // spins, its full speed in pixels a frame
+    uint8_t hold;        // frames a direction is held since its press (to
+                         // HOLD_FRAMES), 0: none pressed
 } cs;
-static_assert(sizeof(cs) == 8, "the carousel's state");
-static_assert(CAROUSEL_MAX_GAMES < 64, "cs.n");
+static_assert(sizeof(cs) == 12, "the carousel's state");
+static_assert(CAROUSEL_MAX_GAMES < 512, "cs.n");
+static_assert((uint32_t)CAROUSEL_MAX_GAMES * SLOT_H < 65536u, "cs.offset: the list's rows");
 
 // The selected game shows grey: the blink's off phases
 static bool blinkOff()
@@ -279,7 +294,42 @@ int carouselFrame(const CarouselPort &p, uint32_t buttons)
     if (held)
         cs.count = 0;
 
+    // held since its press: on to HOLD_FRAMES, then fast (a button held when
+    // the carousel began has no press and does not count)
+    const uint32_t dirs = held & (CAROUSEL_UP | CAROUSEL_DOWN | CAROUSEL_LEFT | CAROUSEL_RIGHT);
+    if (pressed & dirs)
+        cs.hold = 1;
+    else if (!dirs)
+        cs.hold = 0;
+    else if (cs.hold && cs.hold < HOLD_FRAMES)
+        cs.hold++;
     const int n = cs.n;
+    if (n > 2 && cs.hold >= HOLD_FRAMES)
+    {
+        // the list runs on, the game in the middle selected; when the button
+        // is let go the scroll below settles on it
+        int v = 0;
+        if (dirs & CAROUSEL_DOWN)
+            v += FAST_GAME;
+        if (dirs & CAROUSEL_UP)
+            v -= FAST_GAME;
+        if (dirs & CAROUSEL_RIGHT)
+            v += FAST_PAGE;
+        if (dirs & CAROUSEL_LEFT)
+            v -= FAST_PAGE;
+        if (v)
+        {
+            const int len = listLen();
+            cs.offset = (uint16_t)(((cs.offset + v) % len + len) % len);
+            int r;
+            cs.sel = slotAt(WIN_H / 2, &r);
+            cs.dirty |= DIRTY_WINDOW;
+            if (p.timeoutFrames > 0 && secsLeft(p.timeoutFrames) != secs)
+                cs.dirty |= DIRTY_FOOTER;
+            return -1;
+        }
+    }
+
     int sel = cs.sel;
     if (pressed & CAROUSEL_UP)
         sel--;
@@ -317,25 +367,21 @@ int carouselFrame(const CarouselPort &p, uint32_t buttons)
         }
     }
 
-    if ((pressed & CAROUSEL_PLAY) || ++cs.count >= p.timeoutFrames)
+    if ((pressed & CAROUSEL_PLAY) || (p.timeoutFrames > 0 && ++cs.count >= p.timeoutFrames))
     {
         cs.count = 0;
         return setAt(p, cs.sel);
     }
-    if (secsLeft(p.timeoutFrames) != secs)
+    if (p.timeoutFrames > 0 && secsLeft(p.timeoutFrames) != secs)
         cs.dirty |= DIRTY_FOOTER;
     return -1;
 }
 
 // --- Drawing ---------------------------------------------------------------------
 
-static inline uint16_t pack(int r, int g, int b)
+static inline uint16_t pack(int r, int g, int b) // r, g and b 0-255
 {
-#if HSTX
-    return (uint16_t)(((r >> 3) << 10) | ((g >> 3) << 5) | (b >> 3));
-#else
-    return (uint16_t)(((r >> 4) << 8) | ((g >> 4) << 4) | (b >> 4));
-#endif
+    return FRENS_RGB(r, g, b);
 }
 
 // A picture pixel of a game not selected: grey, a quarter darker
@@ -533,6 +579,10 @@ void carouselRender(const CarouselPort &p)
     const uint8_t dirty = cs.dirty;
     if (!dirty)
         return;
+    // An SPI LCD (FRENS_LCD) still sending the last frame: drawn next time, not torn while it
+    // scrolls. Elsewhere always true.
+    if (!display_frame_begin())
+        return;
     cs.dirty = 0;
 
     if (dirty & DIRTY_HEADER)
@@ -554,7 +604,7 @@ void carouselRender(const CarouselPort &p)
     {
         char buf[20];
         const char *right = nullptr;
-        if (!cs.reel)
+        if (!cs.reel && p.timeoutFrames > 0)
         {
             // "Starts in 10 s"
             const int s = secsLeft(p.timeoutFrames);
@@ -571,4 +621,5 @@ void carouselRender(const CarouselPort &p)
         }
         band(p, FOOT_Y, "A or START plays", right ? right : "", pack(200, 200, 200));
     }
+    display_frame_end();
 }

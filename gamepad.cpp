@@ -3,7 +3,22 @@
  * since  : Sun Jan 02 2022 18:19:28
  */
 
-#include "gamepad.h"
+#include "gpio_gamepad.h"
+#if FRENS_GPIO_GAMEPAD
+#include "hardware/gpio.h"
+
+void io::initGpioGamePad() {
+    for (auto binding : gpio_pad_detail::pins) {
+        gpio_init(binding.pin);
+        gpio_set_dir(binding.pin, GPIO_IN);
+        gpio_pull_up(binding.pin);
+    }
+}
+
+uint32_t io::readGpioGamePad() {
+    return decodeGpioGamePad(gpio_get_all());
+}
+#endif
 
 #include <stdio.h>
 

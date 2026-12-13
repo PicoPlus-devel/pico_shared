@@ -130,8 +130,58 @@ namespace FrensSettings
         printf("nesPalette: %d\n", settings.flags.nesPalette);
         printf("snesButtonLayout: %d\n", settings.flags.snesButtonLayout);
         printf("tateMode: %d\n", settings.flags.tateMode);
+        printf("lcd.view: %d\n", settings.lcd.view);
+        printf("lcd.tearFree: %d\n", settings.lcd.tearFree);
         printf("\n");
     }
+    // Settings that have one possible value on this display. On an LCD (FRENS_LCD) there is no
+    // HDMI: sound goes to the DAC, there are no scanlines, the menu has no overscan to avoid, and
+    // the screen mode follows the LCD's own setting (settings.lcd.view). The menu hides those
+    // options or shows the LCD's own (menu.cpp), so a value an HDMI build left in the settings
+    // file must not stay in effect.
+#if FRENS_LCD
+    // Those options as the settings file has them. savesettings() writes them back unchanged,
+    // so a card moved to an HDMI board finds its own choices there.
+    struct DisplayFields
+    {
+        ScreenMode screenMode;
+        uint8_t useExtAudio, menuOverscan, scanlineOn, useDVIModeForHDMI;
+    };
+    static DisplayFields fileDisplayFields;
+
+    static DisplayFields getDisplayFields(const struct settings &s)
+    {
+        return {s.screenMode, (uint8_t)s.flags.useExtAudio, (uint8_t)s.flags.menuOverscan,
+                (uint8_t)s.flags.scanlineOn, (uint8_t)s.flags.useDVIModeForHDMI};
+    }
+
+    static void setDisplayFields(struct settings &s, const DisplayFields &f)
+    {
+        s.screenMode = f.screenMode;
+        s.flags.useExtAudio = f.useExtAudio;
+        s.flags.menuOverscan = f.menuOverscan;
+        s.flags.scanlineOn = f.scanlineOn;
+        s.flags.useDVIModeForHDMI = f.useDVIModeForHDMI;
+    }
+#endif
+
+    static void applyDisplayConstraints(struct settings &s)
+    {
+#if FRENS_LCD
+        if (&s == &::settings)
+            fileDisplayFields = getDisplayFields(s);
+        // The LCD's own choice, s.lcd.view, sets the screen mode: 8:7 is the switch that
+        // Frens::applyScreenMode() turns on for a game and off for the menus, and the view says what
+        // it shows there (8:7 or the full width).
+        if (s.lcd.view >= (uint8_t)LcdView::COUNT)
+            s.lcd.view = (uint8_t)LcdView::ORIGINAL;
+        const ScreenMode mode = s.lcd.view == (uint8_t)LcdView::ORIGINAL ? ScreenMode::NOSCANLINE_1_1 : ScreenMode::NOSCANLINE_8_7;
+        setDisplayFields(s, {mode, 1, 0, 0, 0});
+#else
+        (void)s;
+#endif
+    }
+
     void resetsettings(struct settings *settingsPtr)
     {
         struct settings &settings = settingsPtr ? *settingsPtr : ::settings;
@@ -176,6 +226,9 @@ namespace FrensSettings
         settings.flags.snesButtonLayout = 0; // default: NES layout, the buttons games have always used
         settings.flags.tateMode = 0; // default: vertical games turned upright for a normal monitor
         settings.flags.reserved = 0;  // clear spare bits
+        settings.lcd.view = (uint8_t)LcdView::ORIGINAL;
+        settings.lcd.tearFree = 0; // default: continuous refresh, faster
+        settings.lcd.reserved = 0;
         if (emulatorType == emulators::ARCADE)
         {
             // All arcade games share one settings file, so they share one currentDir as well.
@@ -186,6 +239,7 @@ namespace FrensSettings
         {
             snprintf(settings.currentDir, sizeof(settings.currentDir), "/roms/%s", emulatorstrings[static_cast<int>(emulatorType)]);
         }
+        applyDisplayConstraints(settings);
     }
 
     void savesettings()
@@ -203,7 +257,14 @@ namespace FrensSettings
         fr = f_open(fil, getSettingsFileName(), FA_WRITE | FA_CREATE_ALWAYS);
         if (fr == FR_OK)
         {
+#if FRENS_LCD
+            const DisplayFields inEffect = getDisplayFields(settings);
+            setDisplayFields(settings, fileDisplayFields);
+#endif
             fr = f_write(fil, &settings, sizeof(settings), &bw);
+#if FRENS_LCD
+            setDisplayFields(settings, inEffect);
+#endif
             if (fr)
             {
                 printf("Error writing %s: %d\n", getSettingsFileName(), fr);
@@ -317,6 +378,7 @@ namespace FrensSettings
         Frens::f_free(fil);
         Frens::f_free(dir);
         Frens::f_free(fno);
+        applyDisplayConstraints(settings);
         printsettings();
     }
     // Get the current emulator type, this may be different from emulatorTypeForSettings when in multi-emulator mode
