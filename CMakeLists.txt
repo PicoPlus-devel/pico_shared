@@ -85,6 +85,8 @@ target_compile_definitions(pico_shared INTERFACE
 )
 if (FRENS_LCD)
     target_compile_definitions(pico_shared INTERFACE
+     LCD_ST7789=$<BOOL:${LCD_ST7789}>
+     FRENS_LCD_ALLOW_NO_I2S=$<BOOL:${FRENS_LCD_ALLOW_NO_I2S}>
      LCD_SPI=${LCD_SPI}
      LCD_PIN_SCK=${LCD_PIN_SCK}
      LCD_PIN_MOSI=${LCD_PIN_MOSI}
@@ -96,6 +98,23 @@ if (FRENS_LCD)
      LCD_PIN_HOLD_HIGH=${LCD_PIN_HOLD_HIGH}
      LCD_SPI_MAX_HZ=${LCD_SPI_MAX_HZ}
     )
+endif()
+if (LCD_ST7789)
+    option(LCD_INVERT_COLORS "Default of the Invert Colors setting (/lcd.txt)" OFF)
+    target_compile_definitions(pico_shared INTERFACE
+     LCD_INVERT_COLORS=$<BOOL:${LCD_INVERT_COLORS}>
+     LCD_FLIP_X=$<BOOL:${LCD_FLIP_X}>
+     LCD_FLIP_Y=$<BOOL:${LCD_FLIP_Y}>
+    )
+endif()
+if (DEFINED FRENS_INACTIVE_LED_PIN)
+    target_compile_definitions(pico_shared INTERFACE FRENS_INACTIVE_LED_PIN=${FRENS_INACTIVE_LED_PIN})
+endif()
+if (FRENS_GPIO_GAMEPAD)
+    target_compile_definitions(pico_shared INTERFACE FRENS_GPIO_GAMEPAD=1)
+    foreach(button UP DOWN LEFT RIGHT A B SELECT START)
+        target_compile_definitions(pico_shared INTERFACE FRENS_PAD_${button}=${FRENS_PAD_${button}})
+    endforeach()
 endif()
 # Console on a USB CDC port of the native USB connector instead of a UART (HW_CONFIG 19). Overrides
 # the app's own pico_enable_stdio_* (this file is added after them). The device stack is started

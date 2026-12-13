@@ -48,6 +48,7 @@ function usage() {
 	echo "     17: Pico Computer 3 (PC3): HSTX video, I2S audio, USB hub (rp2350 only)"
 	echo "     18: Waveshare RP2350-PiZero on a PCB designed by Liu Szuping: HSTX video, I2S audio, BlueRetro - PIO USB enabled, -u implied."
 	echo "     19: Adafruit Fruit Jam with the Fruit Jam Touch Deck 2.8\" (ILI9341 LCD). Console over USB - PIO USB enabled, -u implied."
+	echo "     20: PicoPocket and PicoPocket Royale handhelds: ST7789 LCD, GPIO buttons, PWM speaker (rp2350 arm only)"
 	echo "  -m: Run cmake only, do not build the project"
 	echo "  -e: use the pico-extras based I2S audio driver (default: legacy custom driver)"
 	echo "  -h: display this help"
@@ -114,8 +115,8 @@ while getopts "muwhd2rc:t:p:iDeb" opt; do
       ;;
     c)
       HWCONFIG=$OPTARG
-	  # imply pico2 for HWCONFIG 5, 7, 8, 9, 13, 14, 15, 16, 17, 18 and 19
-	  if [[ $HWCONFIG -eq 5 || $HWCONFIG -eq 7 || $HWCONFIG -eq 8 || $HWCONFIG -eq 9 || $HWCONFIG -eq 13 || $HWCONFIG -eq 14 || $HWCONFIG -eq 15 || $HWCONFIG -eq 16 || $HWCONFIG -eq 17 || $HWCONFIG -eq 18 || $HWCONFIG -eq 19 ]] ; then
+	  # imply pico2 for HWCONFIG 5, 7, 8, 9, 13, 14, 15, 16, 17, 18, 19 and 20
+	  if [[ $HWCONFIG -eq 5 || $HWCONFIG -eq 7 || $HWCONFIG -eq 8 || $HWCONFIG -eq 9 || $HWCONFIG -eq 13 || $HWCONFIG -eq 14 || $HWCONFIG -eq 15 || $HWCONFIG -eq 16 || $HWCONFIG -eq 17 || $HWCONFIG -eq 18 || $HWCONFIG -eq 19 || $HWCONFIG -eq 20 ]] ; then
 		  PICO_BOARD=pico2
 		  PICO_PLATFORM=rp2350-arm-s
 		  picoarmIsSet=0    # not set via command line argument
@@ -207,6 +208,12 @@ if [[ $picoarmIsSet -eq 1 && $picoriscIsSet -eq 1 ]] ; then
 	exit 1
 fi	
 
+# HWCONFIG 20 (PicoPocket) is built for the ARM cores only (BoardConfigs.cmake)
+if [[ $HWCONFIG -eq 20 && $picoriscIsSet -eq 1 ]] ; then
+	echo "HWCONFIG 20 is not compatible with -r, use -2 or no option"
+	exit 1
+fi
+
 # if PICO_PLATFORM starts with rp2350, check if the SDK version is 2 or higher
 if [[ $SDKVERSION -lt 2 && $PICO_PLATFORM == rp2350* ]] ; then
 		echo "Pico SDK version $SDKVERSION does not support RP2350 (pico2). Please update the SDK to version 2 or higher"
@@ -221,8 +228,8 @@ if [[ $PICO_PLATFORM == rp2350* ]] ; then
 		exit 1
 	fi
 else
-	# HWCONFIG 5, 7, 8, 9, 15, 16, 17, 18 and 19 is not compatible with pico
-	if [[ $HWCONFIG -eq 5 || $HWCONFIG -eq 7 || $HWCONFIG -eq 8 || $HWCONFIG -eq 9 || $HWCONFIG -eq 15 || $HWCONFIG -eq 16 || $HWCONFIG -eq 17 || $HWCONFIG -eq 18 || $HWCONFIG -eq 19 ]] ; then
+	# HWCONFIG 5, 7, 8, 9, 15, 16, 17, 18, 19 and 20 is not compatible with pico
+	if [[ $HWCONFIG -eq 5 || $HWCONFIG -eq 7 || $HWCONFIG -eq 8 || $HWCONFIG -eq 9 || $HWCONFIG -eq 15 || $HWCONFIG -eq 16 || $HWCONFIG -eq 17 || $HWCONFIG -eq 18 || $HWCONFIG -eq 19 || $HWCONFIG -eq 20 ]] ; then
 		echo "HWCONFIG $HWCONFIG is not compatible with Pico"
 		exit 1
 	fi
@@ -340,8 +347,12 @@ case $HWCONFIG in
 		UF2="AdafruitFruitJamTouchDeck"
 		USESIMPLEFILENAMES=1
 		;;
+	20)
+		UF2="PicoPocket"
+		USESIMPLEFILENAMES=1
+		;;
 	*)
-		echo "Invalid value: $HWCONFIG specified for option -c, must be 1 to 19"
+		echo "Invalid value: $HWCONFIG specified for option -c, must be 1 to 20"
 		exit 1
 		;;
 esac

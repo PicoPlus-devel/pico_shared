@@ -21,6 +21,8 @@
 #define CMD_RDDPM 0x0A
 #define CMD_RDCOLMOD 0x0C
 #define CMD_SLPOUT 0x11
+#define CMD_INVOFF 0x20
+#define CMD_INVON 0x21
 #define CMD_GAMSET 0x26
 #define CMD_DISPON 0x29
 #define CMD_CASET 0x2A
@@ -48,6 +50,12 @@
 
 static ili9341_config_t cfg;
 static ili9341_info_t info = {.scan_shift = -1};
+#if LCD_ST7789
+#ifndef LCD_INVERT_COLORS
+#define LCD_INVERT_COLORS 0
+#endif
+static bool invert = LCD_INVERT_COLORS; // ili9341_set_invert()
+#endif
 static spi_hw_t *hw;
 // precomputed bus set-ups: control register 0 and prescaler for each use
 static uint32_t cr0_w8, cr0_w16, cr0_r8, cr0_slow8;
@@ -248,6 +256,14 @@ static void setup_clocks(void)
 // The vendor power block and gamma are the ones Adafruit uses for this panel.
 // Not const: kept in RAM, as ili9341_recover_step() runs it on core1 too.
 static uint8_t init_seq[] = {
+#if LCD_ST7789
+    // This panel is also addressed as portrait RAM (MV=0); the existing LCD
+    // scan engine transposes the framebuffer while feeding the DMA in pages.
+    // Colour inversion (INVON/INVOFF) is a setting: ili9341_init() sends it after this sequence.
+    CMD_SLPOUT, 0x80,
+    CMD_PIXFMT, 1, 0x55, // RGB565
+    0x13, 0,            // NORON
+#else
     0xEF, 3, 0x03, 0x80, 0x02,
     0xCF, 3, 0x00, 0xC1, 0x30,
     0xED, 4, 0x64, 0x03, 0x12, 0x81,
@@ -269,6 +285,7 @@ static uint8_t init_seq[] = {
     0xE0, 15, 0x0F, 0x31, 0x2B, 0x0C, 0x0E, 0x08, 0x4E, 0xF1, 0x37, 0x07, 0x10, 0x03, 0x0E, 0x09, 0x00,
     0xE1, 15, 0x00, 0x0E, 0x14, 0x03, 0x11, 0x07, 0x31, 0xC1, 0x48, 0x08, 0x0F, 0x0C, 0x31, 0x36, 0x0F,
     CMD_SLPOUT, 0x80,
+#endif
     0x00 // end
 };
 
@@ -327,7 +344,11 @@ int32_t __not_in_flash_func(ili9341_recover_step)(int step)
         const uint32_t t0 = time_us_32();
         while (time_us_32() - t0 < 20)
             tight_loop_contents();
+#if LCD_ST7789
+        gpio_put(cfg.pin_rst, 1);
+#else
         gpio_set_dir(cfg.pin_rst, GPIO_IN);
+#endif
         return 120000;
     }
     case 1:
@@ -352,12 +373,19 @@ int32_t __not_in_flash_func(ili9341_recover_step)(int step)
     case 3: // what ili9341_init() set after it: orientation, the calibrated timing, display on
     {
         bus_set(cr0_slow8, cpsr_slow);
+#if LCD_ST7789
+        // ST7789: orientation and inversion; no timing was calibrated (no read-back)
+        const uint8_t madctl = cfg.flip_y ? MADCTL_MX : 0;
+        ili9341_command(CMD_MADCTL, &madctl, 1);
+        ili9341_command(invert ? CMD_INVON : CMD_INVOFF, NULL, 0);
+#else
         const uint8_t madctl = MADCTL_BGR | (cfg.flip_y ? MADCTL_MX : 0);
         const uint8_t b1[2] = {info.diva, info.rtna};
         const uint8_t b5[4] = {info.vfp, info.vbp, PORCH_HFP, PORCH_HBP};
         ili9341_command(CMD_MADCTL, &madctl, 1);
         ili9341_command(CMD_FRMCTR1, b1, 2);
         ili9341_command(CMD_PRCTR, b5, 4);
+#endif
         ili9341_command(CMD_DISPON, NULL, 0);
         bus_set(cr0_w8, cpsr_w);
         return 0;
@@ -644,7 +672,11 @@ bool ili9341_init(const ili9341_config_t *config, uint32_t target_mhz)
         gpio_put(cfg.pin_rst, 0);
         gpio_set_dir(cfg.pin_rst, GPIO_OUT);
         sleep_us(20);
+#if LCD_ST7789
+        gpio_put(cfg.pin_rst, 1); // PicoPocket connects reset directly
+#else
         gpio_set_dir(cfg.pin_rst, GPIO_IN);
+#endif
         sleep_ms(120);
     }
 
@@ -656,7 +688,12 @@ bool ili9341_init(const ili9341_config_t *config, uint32_t target_mhz)
     ili9341_command(CMD_SWRESET, NULL, 0);
     sleep_ms(150);
     run_init_seq();
+#if LCD_ST7789
+    ili9341_command(invert ? CMD_INVON : CMD_INVOFF, NULL, 0);
+    const uint8_t madctl = cfg.flip_y ? MADCTL_MX : 0;
+#else
     const uint8_t madctl = MADCTL_BGR | (cfg.flip_y ? MADCTL_MX : 0);
+#endif
     ili9341_command(CMD_MADCTL, &madctl, 1);
     cr0_w8 = keep_cr0;
     cpsr_w = keep_cpsr;
@@ -696,6 +733,23 @@ bool ili9341_init(const ili9341_config_t *config, uint32_t target_mhz)
         log_timing("measured");
     return true;
 }
+
+#if LCD_ST7789
+void ili9341_set_invert(bool on)
+{
+    invert = on;
+    if (!info.write_hz)
+        return; // not set up yet: ili9341_init() sends it
+    bus_set(cr0_slow8, cpsr_slow);
+    ili9341_command(on ? CMD_INVON : CMD_INVOFF, NULL, 0);
+    bus_set(cr0_w8, cpsr_w);
+}
+
+bool ili9341_get_invert(void)
+{
+    return invert;
+}
+#endif
 
 const ili9341_info_t *ili9341_get_info(void)
 {

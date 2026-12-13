@@ -1208,6 +1208,24 @@ void lcd_scan_halt(bool engine_core_running)
     state = ST_IDLE;
 }
 
+#if LCD_ST7789
+bool lcd_scan_pause(void)
+{
+    if (halted)
+        return false;
+    lcd_scan_halt(true);
+    return true;
+}
+
+void lcd_scan_resume(void)
+{
+    need_clear = true;
+    __dmb();
+    halted = false;
+    kick();
+}
+#endif
+
 static void set_req(const lcd_source_t *src, const lcd_rect_t *dst, int flip)
 {
     uint32_t save = spin_lock_blocking(lock);

@@ -55,6 +55,11 @@
 #define LCD_DMA_CHANNEL 0 // GetUnUsedDMAChan() leaves 0 and 1 to the display on HSTX builds
 #endif
 #define LCD_VBLANK_US 1430 // as long as the vertical blank of 640x480 HDMI (45 of 525 lines)
+#if LCD_ST7789
+#define LCD_PANEL_NAME "ST7789"
+#else
+#define LCD_PANEL_NAME "ILI9341"
+#endif
 
 // ---- the framebuffer ----
 #ifndef HSTX_FRAMEBUFFER_BYTES
@@ -557,8 +562,25 @@ void hstx_init(bool dviOnly)
     uint32_t *stack = (uint32_t *)hstx_default_core1_stack(&stack_bytes);
     multicore_launch_core1_with_stack(video_output_core1_run, stack, stack_bytes);
     core1_running = true;
-    printf("LCD initialized (ILI9341, %lu Hz SPI).\n", (unsigned long)ili9341_get_info()->write_hz);
+    printf("LCD initialized (" LCD_PANEL_NAME ", %lu Hz SPI).\n",
+           (unsigned long)ili9341_get_info()->write_hz);
 }
+
+#if LCD_ST7789
+void lcd_video_set_invert(bool on)
+{
+    // the command goes out between two sends
+    const bool paused = core1_running && lcd_scan_pause();
+    ili9341_set_invert(on);
+    if (paused)
+        lcd_scan_resume();
+}
+
+bool lcd_video_get_invert(void)
+{
+    return ili9341_get_invert();
+}
+#endif
 
 void hstx_restart_core1(uint32_t *new_stack, size_t new_stack_bytes)
 {

@@ -12,12 +12,16 @@
 #include "FrensHelpers.h"
 #include "FrensFonts.h"
 #include "gamepad.h"
+#include "gpio_gamepad.h"
 #include "RomLister.h"
 #include "recentgames.h"
 #include "menu.h"
 #include "nespad.h"
 #include "wiipad.h"
 #include "menu_settings.h"
+#if LCD_ST7789
+#include "lcd_video_ext.h"
+#endif
 #include "usb_msc.h"
 #include "rtc.h"
 
@@ -428,7 +432,7 @@ void RomSelect_PadState(DWORD *pdwPad1, bool ignorepushed = false)
     static DWORD prevButtons{};
     auto &gp = io::getCurrentGamePadState(0);
     auto &gp2 = io::getCurrentGamePadState(1);
-    uint32_t combinedButtons = gp.buttons | gp2.buttons;
+    uint32_t combinedButtons = gp.buttons | gp2.buttons | io::readGpioGamePad();
     connectedGamePadName[0] = gp.GamePadName;
     connectedGamePadName[1] = gp2.GamePadName;
     connectedGamePadShortName[0] = gp.GamePadShortName;
@@ -4235,6 +4239,13 @@ int showSettingsMenu(bool calledFromGame)
     struct settings &working = *workingDyn; // keep existing code unchanged (reference alias)
     const bool psramOffInFlash = Frens::isPsramDisabledBySetting();
     bool workingPsramOff = psramOffInFlash; // not in settings: it lives in FlashParams
+#if LCD_ST7789
+    // Not in settings either: one value per handheld, in /lcd.txt. A change shows at once;
+    // SAVE writes the file, leaving otherwise puts the saved value back.
+    const bool invertSaved = lcd_video_get_invert();
+    bool workingInvert = invertSaved;
+    bool invertKeep = invertSaved;
+#endif
     // Ensure current screenMode is valid; if not, pick first available
 #if !HSTX
     {
@@ -4307,6 +4318,15 @@ int showSettingsMenu(bool calledFromGame)
         {
             visibleIndices[visibleCount++] = MOPT_TEAR_FREE;
         }
+#if LCD_ST7789
+        // Invert Colors follows, in every app and in game too. Forced visible, as the apps'
+        // g_settings_visibility tables do not list it.
+        if (i == MOPT_SCANLINES)
+        {
+            visibleIndices[visibleCount++] = MOPT_LCD_INVERT;
+        }
+        if (i == MOPT_LCD_INVERT) continue; // listed under Screen Mode above
+#endif
         // Nothing to choose on an LCD (settings.cpp applyDisplayConstraints): no HDMI signal,
         // scanlines or overscan, and the DAC is the only sound output. Screen Mode offers the
         // LCD's own views, for apps with 8:7 modes. Only the option itself is left out: the
@@ -4863,6 +4883,14 @@ int showSettingsMenu(bool calledFromGame)
                 value = working.lcd.tearFree ? "ON" : "OFF";
                 break;
             }
+#if LCD_ST7789
+            case MenuSettingsIndex::MOPT_LCD_INVERT:
+            {
+                label = "Invert Colors";
+                value = workingInvert ? "ON" : "OFF";
+                break;
+            }
+#endif
             case MenuSettingsIndex::MOPT_RAPID_FIRE_ON_A:
             {
                 if (strcmp(buttonLabel1, "B") == 0)
@@ -5225,6 +5253,9 @@ int showSettingsMenu(bool calledFromGame)
     {
         // Always redraw before reading pad state (requested behavior)
         settingsChanged = (memcmp(&working, &settings, sizeof(settings)) != 0) || workingPsramOff != psramOffInFlash;
+#if LCD_ST7789
+        settingsChanged = settingsChanged || workingInvert != invertSaved;
+#endif
         // the emulator's own settings too (SAVE*), which are not in `working`
         for (int k = 0; k < s_emuOptionCount && !settingsChanged; ++k)
         {
@@ -5564,6 +5595,12 @@ int showSettingsMenu(bool calledFromGame)
                     case MOPT_DISABLE_PSRAM:
                         workingPsramOff = !workingPsramOff;
                         break;
+#if LCD_ST7789
+                    case MOPT_LCD_INVERT:
+                        workingInvert = !workingInvert;
+                        lcd_video_set_invert(workingInvert); // shown at once
+                        break;
+#endif
                     case MOPT_FM_AUDIO:
                         working.flags.useFM = !working.flags.useFM;
                         break;
@@ -5845,6 +5882,11 @@ int showSettingsMenu(bool calledFromGame)
         strcpy(working.currentDir, settings.currentDir);
         settings = working;
         FrensSettings::savesettings();
+#if LCD_ST7789
+        if (workingInvert != invertSaved)
+            Frens::saveLcdSettings();
+        invertKeep = workingInvert;
+#endif
         for (int k = 0; k < s_emuOptionCount; ++k)
         {
             if (s_emuOptions[k].set)
@@ -5883,6 +5925,10 @@ int showSettingsMenu(bool calledFromGame)
     }
     // Drop the preview: the saved value if SAVE was chosen, the old one otherwise.
     menuApplyOverscan(settings.flags.menuOverscan);
+#if LCD_ST7789
+    if (lcd_video_get_invert() != invertKeep)
+        lcd_video_set_invert(invertKeep);
+#endif
     Frens::f_free(workingDyn);
     // restore contents of swap file back to altScreenbuffer when not nullptr
     if (calledFromGame)

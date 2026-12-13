@@ -870,6 +870,97 @@ elseif ( HW_CONFIG EQUAL 19 )
     set(LCD_SPI_MAX_HZ 64000000 CACHE STRING "Highest LCD SPI write clock")
     # Console on the native USB port (USB CDC); USB drive mode becomes a CDC + mass storage device.
     set(FRENS_USB_CDC_STDIO 1 CACHE BOOL "stdio over USB CDC on the native USB port")
+elseif ( HW_CONFIG EQUAL 20 )
+    # --------------------------------------------------------------------
+    # PicoPocket and PicoPocket Royale handhelds (Megazoid's Hut; PicoPocket v5 schematic of
+    # 2025-07-21). A Pico 2 module (RP2350, no PSRAM, 4 MB flash) with a 320x240 ST7789 SPI LCD,
+    # eight buttons, a speaker and a microSD card. The two differ in the panel: the PicoPocket's
+    # 2-inch Waveshare panel needs its colors inverted, the Royale's 2.8-inch panel does not.
+    # That is a setting (Invert Colors, kept in /lcd.txt on the SD card); LCD_INVERT_COLORS is
+    # only its default.
+    #   LCD     : SPI0 SCK 18, MOSI 19, CS 21, DC 17, RESET 20, backlight 16. No MISO: frames
+    #             are sent without the scan line lock of HW_CONFIG 19.
+    #   Buttons : to ground, internal pull-ups. Right 2, left 3, up 4, down 5, B 6, A 7,
+    #             Y 8 (Select), X 9 (Start).
+    #   Audio   : PWM on GPIO 15 to the speaker, mono (the Royale adds an amplifier with a
+    #             volume wheel and a headphone jack).
+    #   SD card : SPI1 SCK 10, MOSI 11, MISO 12, CS 13.
+    #   LED     : GPIO 22, active low, kept off.
+    #   UART    : TX 0, RX 1, on the expansion connector.
+    # RP2350 only: bld.sh implies -2 and refuses -r. The PicoPlus Pocket (other pins, PSRAM)
+    # needs a profile of its own.
+    # --------------------------------------------------------------------
+    if (NOT PICO_BOARD)
+        set(PICO_BOARD pico2 CACHE STRING "PicoPocket module")
+    endif()
+    if (PICO_BOARD STREQUAL "pimoroni_pico_plus2_rp2350")
+        set(PSRAM_CS_PIN 47) # PIMORONI_PICO_PLUS2_PSRAM_CS_PIN in the Pico SDK
+    elseif (PICO_BOARD STREQUAL "pico2")
+        set(PSRAM_CS_PIN 0) # standard Pico 2 has no external PSRAM
+    else()
+        message(FATAL_ERROR "PicoPocket LCD target supports pico2 or pimoroni_pico_plus2_rp2350; RP2040 needs a separate display backend")
+    endif()
+    set(PICO_PLATFORM rp2350-arm-s)
+    set(DVICONFIG dviConfig_PicoDVISock)
+    set(LED_GPIO_PIN -1) # no heartbeat on this handheld
+    set(FRENS_INACTIVE_LED_PIN 22) # user LED is active-low
+    set(SD_SPI spi1)
+    set(SD_SCK 10)
+    set(SD_MOSI 11)
+    set(SD_MISO 12)
+    set(SD_CS 13)
+    set(NES_CLK -1)
+    set(NES_DATA -1)
+    set(NES_LAT -1)
+    set(NES_PIO pio1)
+    set(NES_CLK_1 -1)
+    set(NES_DATA_1 -1)
+    set(NES_LAT_1 -1)
+    set(NES_PIO_1 pio1)
+    set(WII_SDA -1)
+    set(WII_SCL -1)
+    set(WIIPAD_I2C i2c0)
+    set(UART_ENABLED 1) # GPIO0 TX, GPIO1 RX, exposed on expansion connector
+    set(USE_I2S_AUDIO 0)
+    # Shared legacy driver still compiles, but is never set up on this board.
+    set(PICO_AUDIO_I2S_DATA_PIN -1)
+    set(PICO_AUDIO_I2S_CLOCK_PIN_BASE -1)
+    set(PICO_AUDIO_I2S_PIO 1)
+    set(PICO_AUDIO_I2S_CLOCK_PINS_SWAPPED 0)
+    set(PICO_AUDIO_I2S_RESET_PIN -1)
+    set(ENABLE_PIO_USB 0)
+    set(PIO_USB_USE_PIO 2)
+    set(PIO_DP_PLUS_PIN -1)
+    set(FRENS_LCD 1)
+    set(LCD_ST7789 1)
+    set(FRENS_LCD_ALLOW_NO_I2S 1) # onboard PWM speaker, or silence when disabled
+    set(LCD_SPI spi0)
+    set(LCD_PIN_SCK 18)
+    set(LCD_PIN_MOSI 19)
+    set(LCD_PIN_MISO -1)
+    set(LCD_PIN_CS 21)
+    set(LCD_PIN_DC 17)
+    set(LCD_PIN_RST 20)
+    set(LCD_PIN_BL 16)
+    set(LCD_PIN_HOLD_HIGH -1)
+    set(LCD_SPI_MAX_HZ 64000000 CACHE STRING "Highest ST7789 SPI write clock")
+    set(LCD_FLIP_X 0 CACHE BOOL "Reverse logical screen columns")
+    set(LCD_FLIP_Y 1 CACHE BOOL "Reverse logical screen rows")
+    set(LCD_INVERT_COLORS OFF CACHE BOOL "Default of the Invert Colors setting (ON: PicoPocket 2-inch panel)")
+    set(FRENS_GPIO_GAMEPAD 1)
+    set(FRENS_PAD_RIGHT 2)
+    set(FRENS_PAD_LEFT 3)
+    set(FRENS_PAD_UP 4)
+    set(FRENS_PAD_DOWN 5)
+    set(FRENS_PAD_B 6)
+    set(FRENS_PAD_A 7)
+    set(FRENS_PAD_SELECT 8) # Y
+    set(FRENS_PAD_START 9)  # X
+    option(PICOPOCKET_PWM_AUDIO "Enable GP15 speaker output" ON)
+    if (PICOPOCKET_PWM_AUDIO)
+        set(PWM_AUDIO_PIN_L 15)
+        set(PWM_AUDIO_PIN_R -1)
+    endif()
 endif ( )
 if ( NOT DEFINED FLASH_RESERVED_TOP )
     set(FLASH_RESERVED_TOP 0 CACHE STRING "Bytes at the end of flash that ROMs must not overwrite")

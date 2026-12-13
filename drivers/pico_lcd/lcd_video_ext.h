@@ -41,6 +41,13 @@ void lcd_video_set_wide(lcd_wide_t wide);
 // and the app never waits.
 void lcd_video_set_tear_free(bool on);
 
+#if LCD_ST7789
+// Colour inversion of the ST7789 panel (the PicoPocket's 2-inch panel needs it, the Royale's
+// 2.8-inch one does not). Before hstx_init(): the value it starts with; after: at once.
+void lcd_video_set_invert(bool on);
+bool lcd_video_get_invert(void);
+#endif
+
 // Show framebuffer row rowmap[r] in place of row r (-1: black); NULL: every row as it is.
 // Returns once no send reads the old mapping. The array must stay valid while in use.
 void lcd_video_set_rowmap_sync(const int16_t *rowmap);

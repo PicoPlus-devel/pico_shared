@@ -169,6 +169,13 @@ namespace Frens
     // (settings.lcd.view) in their place.
     bool lcdViewsOffered();
 #endif
+#if LCD_ST7789
+    // Invert Colors (lcd_video_set_invert): one setting per handheld, shared by the loader and
+    // every app, in /lcd.txt as "INVERT=0" or "INVERT=1". No file or key: the build default
+    // (LCD_INVERT_COLORS). initAll() loads it before the screen starts.
+    void loadLcdSettings();
+    bool saveLcdSettings();
+#endif
     // Flashes the rom named in ROMINFOFILE into the xip flash region, unless
     // the image already there is that same rom (see recentgames.h). Only called
     // on boards without PSRAM. The declaration used to be missing swapbytes,

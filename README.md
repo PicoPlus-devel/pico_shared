@@ -8,7 +8,7 @@ The video back-end is chosen at compile time, one per binary:
 | Back-end | Driver | Pixel format | Lines |
 |---|---|---|---|
 | HDMI through the HSTX peripheral (RP2350) | `drivers/pico_hdmi` | RGB555 | framebuffer in SRAM |
-| LCD (HW_CONFIG 19) | `drivers/pico_lcd` | RGB555 | framebuffer in SRAM |
+| LCD (HW_CONFIG 19 and 20) | `drivers/pico_lcd` | RGB555 | framebuffer in SRAM |
 | PicoDVI | `pico_lib/dvi` | RGB444 | line queue; on the RP2350 optionally a framebuffer |
 
 `frens_display.h` derives `HSTX`, `FRENS_LCD` and `FRENS_HDMI` from the board configuration. It also

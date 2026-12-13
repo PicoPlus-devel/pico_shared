@@ -1,5 +1,6 @@
 #include <stdio.h>
 #include <cstring>
+#include <strings.h> // strncasecmp
 #include <malloc.h>
 #include <unistd.h>
 #include <climits>
@@ -36,9 +37,7 @@
 
 #include "PicoPlusPsram.h"
 #include "vumeter.h"
-#if FRENS_ATTRACT_APP
-#include "gamepad.h"
-#endif
+#include "gpio_gamepad.h"
 #include "pwm_audio.h"
 #include "rtc.h"
 #if HSTX
@@ -241,7 +240,7 @@ namespace Frens
     {
         if (!attractActive())
             return;
-        uint32_t in = io::getCurrentGamePadState(0).buttons | io::getCurrentGamePadState(1).buttons;
+        uint32_t in = io::getCurrentGamePadState(0).buttons | io::getCurrentGamePadState(1).buttons | io::readGpioGamePad();
         const io::KeyboardState &kb = io::getCurrentKeyboardState();
         in |= kb.modifier;
         for (int i = 0; i < 6; i++)
@@ -1035,6 +1034,56 @@ const char *storage_get_flash_manufacturer_name(uint8_t manufacturerId)
     {
         return g_available_screen_modes &&
                (g_available_screen_modes[(int)ScreenMode::SCANLINE_8_7] || g_available_screen_modes[(int)ScreenMode::NOSCANLINE_8_7]);
+    }
+#endif
+
+#if LCD_ST7789
+#define LCD_SETTINGS_FILE "/lcd.txt"
+
+    void loadLcdSettings()
+    {
+        FIL *fil = (FIL *)f_malloc(sizeof(FIL)); // ~600 bytes: not on the stack
+        if (!fil)
+            return;
+        if (f_open(fil, LCD_SETTINGS_FILE, FA_READ) == FR_OK)
+        {
+            char line[40];
+            while (f_gets(line, sizeof(line), fil))
+            {
+                const char *p = line;
+                while (*p == ' ' || *p == '\t')
+                    p++;
+                if (strncasecmp(p, "INVERT", 6) != 0)
+                    continue;
+                p += 6;
+                while (*p == ' ' || *p == '\t' || *p == '=')
+                    p++;
+                if (*p == '0' || *p == '1')
+                    lcd_video_set_invert(*p == '1');
+            }
+            f_close(fil);
+        }
+        f_free(fil);
+        printf("LCD: colors %sinverted (%s)\n", lcd_video_get_invert() ? "" : "not ", LCD_SETTINGS_FILE);
+    }
+
+    bool saveLcdSettings()
+    {
+        FIL *fil = (FIL *)f_malloc(sizeof(FIL));
+        if (!fil)
+            return false;
+        bool ok = false;
+        if (f_open(fil, LCD_SETTINGS_FILE, FA_WRITE | FA_CREATE_ALWAYS) == FR_OK)
+        {
+            ok = f_puts("# Screen settings of this handheld, shared by the loader and every app.\n"
+                        "# INVERT=1: invert the colors (PicoPocket 2-inch panel), 0: do not (Royale).\n",
+                        fil) >= 0;
+            ok = f_puts(lcd_video_get_invert() ? "INVERT=1\n" : "INVERT=0\n", fil) >= 0 && ok;
+            ok = f_close(fil) == FR_OK && ok;
+        }
+        f_free(fil);
+        printf("LCD: %s %s\n", ok ? "saved" : "could not save", LCD_SETTINGS_FILE);
+        return ok;
     }
 #endif
 
@@ -1889,6 +1938,11 @@ const char *storage_get_flash_manufacturer_name(uint8_t manufacturerId)
     // LED_GPIO_PIN > 0: Onboard LED on GPIO pin LED_GPIO_PIN. (Feather DVI as a different onboard led pin)
     int initLed()
     {
+#ifdef FRENS_INACTIVE_LED_PIN
+        gpio_init(FRENS_INACTIVE_LED_PIN);
+        gpio_put(FRENS_INACTIVE_LED_PIN, 1);
+        gpio_set_dir(FRENS_INACTIVE_LED_PIN, GPIO_OUT);
+#endif
 #if LED_GPIO_PIN > -1
 #if LED_GPIO_PIN > 0
         gpio_init(LED_GPIO_PIN);
@@ -1947,6 +2001,7 @@ const char *storage_get_flash_manufacturer_name(uint8_t manufacturerId)
 
     void initVintageControllers(uint32_t CPUFreqKHz)
     {
+        io::initGpioGamePad();
 #if NES_PIN_CLK != -1
         nespad_begin(0, CPUFreqKHz, NES_PIN_CLK, NES_PIN_DATA, NES_PIN_LAT, NES_PIO);
 #endif
@@ -2242,6 +2297,10 @@ const char *storage_get_flash_manufacturer_name(uint8_t manufacturerId)
             dumpHeapStats("initAll/postInitSD");
             FrensSettings::loadsettings();
             dumpHeapStats("initAll/postLoadSettings");
+#if LCD_ST7789
+            // before anything starts the screen (flashrom's progress screen included)
+            loadLcdSettings();
+#endif
             // May reboot, see the function.
             reconcileSettingsWithFlashParams();
             // When a game is started from the menu, the menu will reboot the device.

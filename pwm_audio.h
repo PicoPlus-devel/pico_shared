@@ -34,6 +34,13 @@ extern "C" {
 #endif
 
 #if PWM_AUDIO_IS_ENABLED
+/* Ring size in frames, and the level the LCD apps keep it at. */
+#define PWM_AUDIO_RING_FRAMES 2048u
+#define PWM_AUDIO_TARGET_FRAMES (PWM_AUDIO_RING_FRAMES / 2u)
+#if FRENS_LCD
+/* Frames waiting to be played; either core. Only the LCD back-end pairs PWM audio with it. */
+uint32_t pwm_audio_queued_frames(void);
+#endif
 /* Call on core0 after the system clock is final. */
 void pwm_audio_init(uint32_t sample_rate);
 /* Signed 16-bit samples. Safe from either core, one producer at a time. */

@@ -9,6 +9,10 @@
 // direction as the refresh, so that a send started at the right moment never crosses the
 // refresh (see ili9341_scan.h). Landscape x = page (or 319 - page, flip_x),
 // landscape y = column (or 239 - column, flip_y, done by the panel through MADCTL MX).
+//
+// ST7789 (LCD_ST7789, HW_CONFIG 20): the same code drives an ST7789 panel of the same
+// geometry, with its own init sequence, RGB order and colour inversion (ili9341_set_invert),
+// and without MISO, so without the read-back and the frame-rate calibration.
 #ifndef ILI9341_H
 #define ILI9341_H
 
@@ -68,6 +72,14 @@ const ili9341_info_t *ili9341_get_info(void);
 const ili9341_config_t *ili9341_get_config(void);
 
 void ili9341_set_backlight(uint8_t percent);
+
+#if LCD_ST7789
+// ST7789 colour inversion (INVON/INVOFF): panels of the same size differ in what they need.
+// ili9341_init() and the recovery send the value set last (default LCD_INVERT_COLORS);
+// ili9341_set_invert() also sends it at once once the panel is up. Core0, with no send running.
+void ili9341_set_invert(bool on);
+bool ili9341_get_invert(void);
+#endif
 
 // ---- bus primitives. The bus must be idle (no send in progress) and CS high. ----
 // A command with parameters, 8-bit, at the write clock.
