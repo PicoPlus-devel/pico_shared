@@ -246,7 +246,8 @@ static void setup_clocks(void)
 
 // Init sequence: command, parameter count, parameters; count | 0x80: wait 150 ms afterwards.
 // The vendor power block and gamma are the ones Adafruit uses for this panel.
-static const uint8_t init_seq[] = {
+// Not const: kept in RAM, as ili9341_recover_step() runs it on core1 too.
+static uint8_t init_seq[] = {
     0xEF, 3, 0x03, 0x80, 0x02,
     0xCF, 3, 0x00, 0xC1, 0x30,
     0xED, 4, 0x64, 0x03, 0x12, 0x81,
@@ -283,6 +284,86 @@ static void run_init_seq(void)
         p += n;
         if (wait)
             sleep_ms(150);
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// recovery (RAM: the scan engine runs it on core1, while the other core may be writing flash)
+
+// RDDPM bits of a running panel: booster on, sleep out, display on. A panel back in its
+// power-on state (a dip in the supply can reset it while the board runs on) has none of them,
+// and its screen is lit white.
+#define DPM_RUNNING 0x94
+
+bool __not_in_flash_func(ili9341_panel_ok)(uint8_t *dpm)
+{
+    // the bits the panel showed at init: without them there is nothing to compare with
+    const uint8_t want = info.rddpm & DPM_RUNNING;
+    if (cfg.pin_miso < 0 || info.scan_shift < 0 || !want)
+        return true;
+    // a second read before the verdict: one misread does not set the panel up again
+    for (int i = 0; i < 2; i++)
+    {
+        uint8_t v;
+        read_raw(CMD_RDDPM, &v, 1, NULL);
+        if (dpm)
+            *dpm = v;
+        if ((v & want) == want)
+            return true;
+    }
+    return false;
+}
+
+int32_t __not_in_flash_func(ili9341_recover_step)(int step)
+{
+    switch (step)
+    {
+    case 0: // the hardware reset, as in ili9341_init()
+    {
+        if (cfg.pin_rst < 0)
+            return 0;
+        gpio_put(cfg.pin_rst, 0);
+        gpio_set_dir(cfg.pin_rst, GPIO_OUT);
+        const uint32_t t0 = time_us_32();
+        while (time_us_32() - t0 < 20)
+            tight_loop_contents();
+        gpio_set_dir(cfg.pin_rst, GPIO_IN);
+        return 120000;
+    }
+    case 1:
+        bus_set(cr0_slow8, cpsr_slow);
+        ili9341_command(CMD_SWRESET, NULL, 0);
+        bus_set(cr0_w8, cpsr_w);
+        return 150000;
+    case 2: // the init sequence, which ends with sleep out
+    {
+        bus_set(cr0_slow8, cpsr_slow);
+        const uint8_t *p = init_seq;
+        while (*p)
+        {
+            const uint8_t cmd = *p++;
+            const uint8_t n = *p++ & 0x7F;
+            ili9341_command(cmd, p, n);
+            p += n;
+        }
+        bus_set(cr0_w8, cpsr_w);
+        return 150000;
+    }
+    case 3: // what ili9341_init() set after it: orientation, the calibrated timing, display on
+    {
+        bus_set(cr0_slow8, cpsr_slow);
+        const uint8_t madctl = MADCTL_BGR | (cfg.flip_y ? MADCTL_MX : 0);
+        const uint8_t b1[2] = {info.diva, info.rtna};
+        const uint8_t b5[4] = {info.vfp, info.vbp, PORCH_HFP, PORCH_HBP};
+        ili9341_command(CMD_MADCTL, &madctl, 1);
+        ili9341_command(CMD_FRMCTR1, b1, 2);
+        ili9341_command(CMD_PRCTR, b5, 4);
+        ili9341_command(CMD_DISPON, NULL, 0);
+        bus_set(cr0_w8, cpsr_w);
+        return 0;
+    }
+    default:
+        return -1;
     }
 }
 

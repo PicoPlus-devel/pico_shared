@@ -13,9 +13,16 @@
 // For a 256x224 window at 64 MHz that is about 88% of all moments, for 320x240 about 78%; else
 // the engine waits for the window to open, at most a few ms.
 //
+// The panel can lose its set-up while the board runs on (a dip in the supply when a USB device
+// starts to charge resets it: the screen is lit white). Its scan line then stands still, so no
+// safe moment comes: a send waits at most two refreshes. The panel's state (RDDPM) is checked
+// then, and once a second before a send; a panel found reset is set up again in steps
+// (ili9341_recover_step), and the next send covers the whole screen.
+//
 // Interrupts, all on the core that called lcd_scan_core_start():
 //   DMA_IRQ_0        a block went out: start the next, transpose the one after.
-//   TIMER1 alarm 1   the safe moment came / ON_DEMAND idle refresh / send watchdog.
+//   TIMER1 alarm 1   the safe moment came / ON_DEMAND idle refresh / send watchdog / the next
+//                    step of setting the panel up again.
 //   TIMER1 alarm 2   forced by the other core: a present, a view or a mode change.
 // All three run at the same priority, so none interrupts another.
 #include "ili9341_scan.h"
@@ -68,15 +75,18 @@ enum
 {
     ST_IDLE,
     ST_WAIT,
-    ST_SEND
+    ST_SEND,
+    ST_RECOVER // the panel is being set up again
 };
 enum
 {
     A1_NONE,
     A1_PHASE,
     A1_IDLE,
-    A1_WATCHDOG
+    A1_WATCHDOG,
+    A1_RECOVER
 };
+#define PANEL_CHECK_US 1000000u // the panel's state is read at most this often before a send
 static volatile int state = ST_IDLE;
 static volatile bool halted; // lcd_scan_halt(): send nothing until lcd_scan_core_start()
 static int alarm1_use = A1_NONE;
@@ -100,6 +110,9 @@ static lcd_scan_stats_t st;
 static const ili9341_info_t *info; // the panel's timing (ili9341_get_info is in flash)
 static bool wait_refresh;          // the send waiting for its moment is an idle refresh
 static uint32_t last_start_us;     // when the last send started (now_us)
+static bool panel_lost;            // found reset: set it up again before the next send
+static int recover_step;           // the next ili9341_recover_step()
+static uint32_t check_us;          // when the panel's state was last read (now_us)
 
 // ---------------------------------------------------------------------------------------------
 // helpers (RAM)
@@ -844,11 +857,61 @@ static void __not_in_flash_func(go_idle)(void)
     }
 }
 
+// The steps of setting the panel up again, from recover_step: the ones without a wait at once,
+// then the alarm for the next. When all are done, sends resume with the whole screen.
+static void __not_in_flash_func(recover_run)(void)
+{
+    int32_t wait;
+    while ((wait = ili9341_recover_step(recover_step++)) == 0)
+        ;
+    if (wait > 0)
+    {
+        alarm1_use = A1_RECOVER;
+        alarm_at(ALARM_PHASE, now_us() + (uint32_t)wait);
+        return;
+    }
+    panel_lost = false;
+    need_clear = true;
+    check_us = now_us();
+    st.recoveries_done++;
+    state = ST_IDLE;
+    next_action();
+}
+
+// Between sends only. panel_lost stays set until the last step, so a halt on the way (the
+// engine's core reset, for instance) starts again from the first step at the next send.
+static void __not_in_flash_func(start_recovery)(void)
+{
+    panel_lost = true;
+    waited = false;
+    wait_refresh = false;
+    state = ST_RECOVER;
+    recover_step = 0;
+    recover_run();
+}
+
+// The panel was found reset (RDDPM value dpm): counted for the console log
+// (lcd_video_poll_log on core0), then set up again.
+static void __not_in_flash_func(panel_found_lost)(uint8_t dpm, bool on_wait)
+{
+    st.lost_dpm = dpm;
+    st.lost_on_wait = on_wait;
+    __dmb();
+    st.recoveries++;
+    check_us = now_us();
+    start_recovery();
+}
+
 static void __not_in_flash_func(try_start)(bool refresh)
 {
     if (halted)
     {
         state = ST_IDLE;
+        return;
+    }
+    if (panel_lost)
+    {
+        start_recovery();
         return;
     }
     refresh = refresh || wait_refresh;
@@ -908,6 +971,17 @@ static void __not_in_flash_func(try_start)(bool refresh)
             return;
         }
     }
+    // the panel's state, once a second (a read of a few µs): a reset panel is set up again first
+    if (now_us() - check_us >= PANEL_CHECK_US)
+    {
+        uint8_t dpm;
+        check_us = now_us();
+        if (!ili9341_panel_ok(&dpm))
+        {
+            panel_found_lost(dpm, false);
+            return;
+        }
+    }
     if (info->scan_shift >= 0 && info->lines)
     {
         uint32_t t;
@@ -918,7 +992,7 @@ static void __not_in_flash_func(try_start)(bool refresh)
             const int first = phase_first >= 0 ? phase_first : info->vbp;
             const int p0 = flip_x ? ILI9341_WIDTH - (r.x + r.w) : r.x;
             const int d = ((s - first - p0) % n + n) % n;
-            const int w = lines_to_safe(d, n, r.w, r.h);
+            int w = lines_to_safe(d, n, r.w, r.h);
             if (w > 0)
             {
                 if (!waited)
@@ -926,11 +1000,25 @@ static void __not_in_flash_func(try_start)(bool refresh)
                     waited = true;
                     wait_t0 = t;
                 }
-                state = ST_WAIT;
-                wait_refresh = refresh;
-                alarm1_use = A1_PHASE;
-                alarm_at(ALARM_PHASE, t + (uint32_t)w * info->line_ns / 1000u);
-                return;
+                // A safe moment comes within one refresh. None in two: the scan line stands
+                // still, as on a panel that was reset. Its state decides: set up again, or the
+                // send starts now, unlocked.
+                if (t - wait_t0 < 2u * (uint32_t)n * info->line_ns / 1000u)
+                {
+                    state = ST_WAIT;
+                    wait_refresh = refresh;
+                    alarm1_use = A1_PHASE;
+                    alarm_at(ALARM_PHASE, t + (uint32_t)w * info->line_ns / 1000u);
+                    return;
+                }
+                uint8_t dpm;
+                if (!ili9341_panel_ok(&dpm))
+                {
+                    panel_found_lost(dpm, true);
+                    return;
+                }
+                st.wait_timeouts++;
+                w = -1;
             }
             if (w < 0)
                 st.unlocked++;
@@ -997,6 +1085,13 @@ static void __not_in_flash_func(alarm1_irq)(void)
         try_start(false);
     else if (use == A1_IDLE && state == ST_IDLE)
         try_start(true);
+    else if (use == A1_RECOVER && state == ST_RECOVER)
+    {
+        if (halted)
+            state = ST_IDLE; // panel_lost stays: the steps start again after lcd_scan_core_start()
+        else
+            recover_run();
+    }
     st.irq_us += now_us() - t;
 }
 
@@ -1011,14 +1106,17 @@ static void __not_in_flash_func(kick_irq)(void)
     {
         if (state == ST_SEND)
             abort_send();
-        else if (state == ST_WAIT)
+        else if (state == ST_WAIT || state == ST_RECOVER)
         {
+            // a recovery cut short keeps panel_lost: it starts again at the next send
             alarm_cancel(ALARM_PHASE);
             alarm1_use = A1_NONE;
             state = ST_IDLE;
             waited = false;
         }
     }
+    else if (state == ST_RECOVER)
+        adopt_view(); // no send reads the view: lcd_scan_set_view_sync() need not wait for the panel
     else if (state == ST_IDLE)
     {
         if (alarm1_use == A1_IDLE)

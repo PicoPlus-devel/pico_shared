@@ -70,6 +70,11 @@ typedef struct
     uint32_t irq_us;         // time spent in the engine's interrupts, total
     int32_t last_phase;      // refresh position at the last start, lines past the window start
     uint32_t px_ns_q8;       // time per pixel on the bus, ns * 256
+    uint32_t wait_timeouts;   // sends started unlocked: no safe moment came in two refreshes
+    uint32_t recoveries;      // times the panel was found reset
+    uint32_t recoveries_done; // times it was set up again (all steps done)
+    uint8_t lost_dpm;         // the RDDPM value read when it was last found reset
+    bool lost_on_wait;        // found by a send that waited two refreshes, else the 1 s check
 } lcd_scan_stats_t;
 
 // Prepare the engine (after ili9341_init). Runs on any core.

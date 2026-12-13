@@ -54,6 +54,9 @@ void lcd_video_present(const lcd_rect_t *fb_rect);
 
 void lcd_video_get_stats(lcd_scan_stats_t *st);
 const ili9341_info_t *lcd_video_panel_info(void);
+// Core0, once a frame (Frens::pollHeadPhoneJack): prints what the engine found, such as a panel
+// that was reset (a dip in the supply) and set up again.
+void lcd_video_poll_log(void);
 
 #ifdef __cplusplus
 }

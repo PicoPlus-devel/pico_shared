@@ -3024,6 +3024,10 @@ const char *storage_get_flash_manufacturer_name(uint8_t manufacturerId)
         // place attract mode can watch the controls and the clock.
         attractPoll();
 #endif
+#if FRENS_LCD
+        // the LCD engine's findings (a panel found reset) on the console
+        lcd_video_poll_log();
+#endif
     }
 
     bool isHeadPhoneJackConnected()

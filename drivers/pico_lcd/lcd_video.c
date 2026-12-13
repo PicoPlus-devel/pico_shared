@@ -328,6 +328,38 @@ const ili9341_info_t *lcd_video_panel_info(void)
     return ili9341_get_info();
 }
 
+// The engine runs in interrupts on core1 and does not print (printf is in flash, which core0
+// may be writing): what it found is printed from here, on core0, once a frame.
+void lcd_video_poll_log(void)
+{
+    static uint32_t seen_lost, seen_done, seen_timeouts, polls_since_timeouts;
+    lcd_scan_stats_t s;
+    lcd_scan_get_stats(&s);
+    if (s.recoveries != seen_lost)
+    {
+        seen_lost = s.recoveries;
+        printf("LCD: panel reset detected (RDDPM %02x, %02x when set up; %s), setting it up again (%lu so far)\n",
+               s.lost_dpm, ili9341_get_info()->rddpm,
+               s.lost_on_wait ? "no safe moment in two refreshes" : "the once-a-second check",
+               (unsigned long)s.recoveries);
+    }
+    if (s.recoveries_done != seen_done)
+    {
+        seen_done = s.recoveries_done;
+        printf("LCD: panel set up again\n");
+    }
+    // sends started without a safe moment on a panel that runs: at most one line in 5 s
+    if (polls_since_timeouts < 300)
+        polls_since_timeouts++;
+    else if (s.wait_timeouts != seen_timeouts)
+    {
+        printf("LCD: %lu sends started without a safe moment (the scan line stood still)\n",
+               (unsigned long)(s.wait_timeouts - seen_timeouts));
+        seen_timeouts = s.wait_timeouts;
+        polls_since_timeouts = 0;
+    }
+}
+
 // ---------------------------------------------------------------------------------------------
 // hstx.h
 

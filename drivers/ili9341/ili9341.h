@@ -91,6 +91,14 @@ void ili9341_end_window(void);
 // The SPI data register and DREQ, for the DMA.
 volatile void *ili9341_tx_fifo(void);
 uint ili9341_tx_dreq(void);
+// False when the panel no longer runs (RDDPM: sleep in, display off, as after a power-on reset;
+// its screen is then lit white). True without read-back, when nothing can be told. *dpm (may
+// be NULL): the RDDPM value read last.
+bool ili9341_panel_ok(uint8_t *dpm);
+// Set the panel up again as ili9341_init() left it, measured timing included, without
+// blocking: run step 0, 1, ... in turn, each after the wait the previous one returned (µs);
+// -1 when done. Runs from RAM.
+int32_t ili9341_recover_step(int step);
 
 #ifdef __cplusplus
 }
