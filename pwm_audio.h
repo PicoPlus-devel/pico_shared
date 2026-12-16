@@ -17,6 +17,10 @@
  * largest burst a producer pushes at once: several emulators push a whole
  * frame (882 samples at 50 Hz), hence a 2048-frame ring.
  * When no samples arrive (menu, pause) the output holds the last value.
+ *
+ * Volume: pwm_audio_set_volume() takes the Volume setting (settings.volumeLevel,
+ * -63..+23 in dB steps, the scale of the Fruit Jam DAC). Level 16, the default,
+ * plays at the level the output always had; -63 is silent.
  */
 #include <stdint.h>
 #include <stdbool.h>
@@ -37,19 +41,21 @@ extern "C" {
 /* Ring size in frames, and the level the LCD apps keep it at. */
 #define PWM_AUDIO_RING_FRAMES 2048u
 #define PWM_AUDIO_TARGET_FRAMES (PWM_AUDIO_RING_FRAMES / 2u)
-#if FRENS_LCD
-/* Frames waiting to be played; either core. Only the LCD back-end pairs PWM audio with it. */
+/* Frames waiting to be played; either core. */
 uint32_t pwm_audio_queued_frames(void);
-#endif
 /* Call on core0 after the system clock is final. */
 void pwm_audio_init(uint32_t sample_rate);
 /* Signed 16-bit samples. Safe from either core, one producer at a time. */
 void pwm_audio_push(int left, int right);
+/* Volume in dB steps, -63 (silent) .. +23; 16 = the output's original level.
+   May be called before pwm_audio_init(). */
+void pwm_audio_set_volume(int level);
 #else
 /* No PWM jack: no-ops that compile away, so hstx_push_audio_sample(), which
    runs from SRAM, does not call into flash for every sample. */
 static inline void pwm_audio_init(uint32_t sample_rate) { (void)sample_rate; }
 static inline void pwm_audio_push(int left, int right) { (void)left; (void)right; }
+static inline void pwm_audio_set_volume(int level) { (void)level; }
 #endif
 
 #ifdef __cplusplus

@@ -24,6 +24,15 @@
 #endif
 
 #include "external_audio.h"
+#include "pwm_audio.h"
+
+// The Volume setting (settings.volumeLevel, MOPT_VOLUME_CONTROL): on boards with a TLV320 DAC
+// (Fruit Jam, Feather TLV320) its digital gain, on boards with PWM audio the gain of that
+// output. PWM gets its samples through the HSTX/LCD audio path only, so not on PicoDVI builds.
+#define FRENS_VOLUME_CONTROL ((USE_I2S_AUDIO == PICO_AUDIO_I2S_DRIVER_TLV320) || (PWM_AUDIO_IS_ENABLED && HSTX))
+#define FRENS_VOLUME_MIN -63     // dB; the PWM output is silent here
+#define FRENS_VOLUME_MAX 23      // dB
+#define FRENS_VOLUME_DEFAULT 16  // dB; for PWM the output's original level
 
 #ifndef PSRAM_CS_PIN
 #define PSRAM_CS_PIN 0 // 0 is no PSRAM
@@ -270,8 +279,7 @@ namespace Frens
     uint GetAvailableMemory();
     void dumpHeapStats(const char *tag);
     // Claims all heap RAM once so malloc never needs sbrk again (see FrensHelpers.cpp).
-    // initAll() does it on boards without PSRAM; an emulator that keeps its own blocks
-    // in SRAM next to PSRAM can call it after initAll().
+    // initAll() does it on every board, so an emulator does not need to call it.
     void claimHeap();
     int GetUnUsedDMAChan(int startChannel);
     char *get_tag_text(const char *xml, const char *tag, char *buffer, size_t bufsize);
@@ -317,6 +325,9 @@ namespace Frens
 
      void pollHeadPhoneJack();
      bool isHeadPhoneJackConnected();
+     // Sets the volume of the DAC and of the PWM output, whichever the board has
+     // (FRENS_VOLUME_CONTROL). level is clamped to FRENS_VOLUME_MIN..FRENS_VOLUME_MAX.
+     void setVolume(int level);
 
     // pico_emuLoader bootloader<->emulator handshake (see FrensHelpers.cpp).
     // Built on watchdog scratch registers, which survive watchdog_reboot but

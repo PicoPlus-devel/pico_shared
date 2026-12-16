@@ -166,6 +166,26 @@ namespace wavplayer
         return (int16_t)v;
     }
 
+#if HSTX
+    // HSTX and LCD builds: one sample to the DAC when that is the output in use, otherwise to
+    // hstx_push_audio_sample() (HDMI, or on an LCD board its audio back-end, which feeds the
+    // DAC and the PWM output). A board without a DAC (the PicoPocket's PWM speaker) always
+    // takes the second path, although its LCD settings keep External Audio on.
+    static inline void push_hstx_sample(int16_t l, int16_t r, bool toDac)
+    {
+#if EXT_AUDIO_IS_ENABLED
+        if (toDac)
+        {
+            EXT_AUDIO_ENQUEUE_SAMPLE(l, r);
+            return;
+        }
+#else
+        (void)toDac;
+#endif
+        hstx_push_audio_sample(l, r);
+    }
+#endif
+
     /**
      * @brief Apply `offset_sec` converting to frames and seek/reset positions.
      *
@@ -552,11 +572,7 @@ namespace wavplayer
                 const int16_t *p = g_wav.pcm_mem + (g_wav.frame_pos * 2);
                 int16_t l = p[0], r = p[1];
                 l = apply_gain(l); r = apply_gain(r);
-                if (settings.flags.useExtAudio || hpConnected) {
-                    EXT_AUDIO_ENQUEUE_SAMPLE(l, r);
-                } else {
-                    hstx_push_audio_sample(l, r);
-                }
+                push_hstx_sample(l, r, settings.flags.useExtAudio || hpConnected);
                 g_wav.frame_pos++;
                 if (g_wav.frame_pos >= g_wav.frames_total)
                 {
@@ -711,11 +727,7 @@ namespace wavplayer
                         int16_t l = *src16++;
                         int16_t r = *src16++;
                         l = apply_gain(l); r = apply_gain(r);
-                        if (settings.flags.useExtAudio || hpConnected) {
-                            EXT_AUDIO_ENQUEUE_SAMPLE(l, r);
-                        } else {
-                            hstx_push_audio_sample(l, r);
-                        }
+                        push_hstx_sample(l, r, settings.flags.useExtAudio || hpConnected);
                     }
                 }
                 else
@@ -726,7 +738,7 @@ namespace wavplayer
                         int16_t l = pcm24_to_s16(p); p += 3;
                         int16_t r = pcm24_to_s16(p); p += 3;
                         l = apply_gain(l); r = apply_gain(r);
-                        EXT_AUDIO_ENQUEUE_SAMPLE(l, r);
+                        push_hstx_sample(l, r, true);
                     }
                 }
                 frames_to_push -= got_frames;

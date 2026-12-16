@@ -21,7 +21,7 @@ enum MenuSettingsIndex {
     MOPT_FONT_BACK_COLOR,
     MOPT_FRUITJAM_VUMETER,
    // MOPT_FRUITJAM_INTERNAL_SPEAKER,
-    MOPT_FRUITJAM_VOLUME_CONTROL,
+    MOPT_VOLUME_CONTROL,     // Volume of the DAC or the PWM output; apps show it with FRENS_VOLUME_CONTROL
     MOPT_DMG_PALETTE,
     MOPT_BORDER_MODE,
     MOPT_RAPID_FIRE_ON_A,
@@ -76,7 +76,7 @@ const char* const g_settings_descriptions[MOPT_COUNT] = {
     [MOPT_FONT_COLOR]                = "Menu text color (0-63)",
     [MOPT_FONT_BACK_COLOR]           = "Menu background color (0-63)",
     [MOPT_FRUITJAM_VUMETER]          = "RGB LEDs show audio level (VU)",
-    [MOPT_FRUITJAM_VOLUME_CONTROL]   = "Fruit Jam change volume (-63 to +23 dB)",
+    [MOPT_VOLUME_CONTROL]            = "Speaker and audio jack volume (dB)",
     [MOPT_DMG_PALETTE]               = "Color Palette for mono / DMG games",
     [MOPT_BORDER_MODE]               = "Select border artwork",
     [MOPT_RAPID_FIRE_ON_A]           = "Enable rapid fire for this button",

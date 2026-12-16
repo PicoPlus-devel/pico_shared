@@ -20,6 +20,7 @@ vumeter.cpp
 soundrecorder.cpp
 samplesound.c
 wavplayer.cpp
+volumetune.cpp
 pwm_audio.c
 # Real-time clock. Compiles to nothing unless BoardConfigs.cmake sets ENABLE_RTC.
 rtc.c

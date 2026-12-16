@@ -2206,9 +2206,9 @@ const char *storage_get_flash_manufacturer_name(uint8_t manufacturerId)
     // with "Out of memory".
     // Claiming all heap RAM once at boot, and keeping free() from handing it back,
     // means malloc never needs sbrk again and every allocation sees all free memory.
-    // Only done without PSRAM: with it, f_malloc does not touch SRAM, and some
-    // emulators (SNES) balance their own SRAM-first/PSRAM-fallback buffers against
-    // the current behaviour.
+    // initAll() does it on every board, with PSRAM too: there, an SRAM buffer the
+    // emulator allocates itself (an audio ring, a SRAM-first buffer with a PSRAM
+    // fallback) could otherwise fail with enough SRAM free.
     void claimHeap()
     {
         mallopt(M_TRIM_THRESHOLD, INT_MAX);
@@ -2250,10 +2250,10 @@ const char *storage_get_flash_manufacturer_name(uint8_t manufacturerId)
         }
        
         dumpHeapStats("initAll/preInitPsram");
+        claimHeap();
+        dumpHeapStats("initAll/claimHeap");
         if (initPsram() == false)
-        {
-            claimHeap();
-            dumpHeapStats("initAll/claimHeap");
+        {       
             printf("PSRAM not enabled, using flash for rom storage\n");
             auto flashcap = storage_get_flash_capacity();
             printf("Flash capacity: %d bytes (%d Kbytes)\n", flashcap, flashcap / 1024);
@@ -2402,6 +2402,7 @@ const char *storage_get_flash_manufacturer_name(uint8_t manufacturerId)
         // TODO: DMA chan 1-3 are used for PIO0, chan 4-7 for PIO1, Assuming PIO1 is used for audio.
         EXT_AUDIO_SETUP(USE_I2S_AUDIO, DVIAUDIOFREQ, GetUnUsedDMAChan(4)); // Initialize external audio if needed
         pwm_audio_init(DVIAUDIOFREQ);                                      // PWM audio jack, if the board has one
+        setVolume(settings.volumeLevel);                                   // the saved Volume, from boot on (DAC and PWM)
         frens_rtc_init();                                                  // Real-time clock, if fitted: sets time(). After the DAC: shares its I2C bus
         srand(get_rand_32());                                              // Seed the random number generator with a random value
 #if ENABLE_VU_METER
@@ -3092,6 +3093,13 @@ const char *storage_get_flash_manufacturer_name(uint8_t manufacturerId)
     bool isHeadPhoneJackConnected()
     {
         return extSpeakerEnabled;
+    }
+
+    void setVolume(int level)
+    {
+        level = std::clamp(level, FRENS_VOLUME_MIN, FRENS_VOLUME_MAX);
+        EXT_AUDIO_SETVOLUME(level);  // TLV320 DAC; no-op without one
+        pwm_audio_set_volume(level); // PWM output; no-op without one
     }
 }
 // C-compatible wrappers

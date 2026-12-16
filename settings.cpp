@@ -114,7 +114,7 @@ namespace FrensSettings
         printf("frameSkip: %d\n", settings.flags.frameSkip);
         printf("scanlineOn: %d\n", settings.flags.scanlineOn);
         //printf("fruitJamEnableInternalSpeaker: %d\n", settings.flags.fruitJamEnableInternalSpeaker);
-        printf("fruitjamVolumeLevel: %d\n", settings.fruitjamVolumeLevel);
+        printf("volumeLevel: %d\n", settings.volumeLevel);
         printf("scanlineType: %d\n", settings.scanlineType);
         printf("rapidFireOnA: %d\n", settings.flags.rapidFireOnA);
         printf("rapidFireOnB: %d\n", settings.flags.rapidFireOnB);
@@ -209,7 +209,7 @@ namespace FrensSettings
         //settings.flags.fruitJamEnableInternalSpeaker = 1; // default: enable Fruit Jam internal speaker
         settings.flags.rapidFireOnA = 0; // default: rapid fire off
         settings.flags.rapidFireOnB = 0; // default: rapid fire off
-        settings.fruitjamVolumeLevel = 16; // default volume level in db to mid (0-24)
+        settings.volumeLevel = FRENS_VOLUME_DEFAULT; // DAC: +16 dB; PWM: the output's original level
         settings.scanlineType = 0;
         settings.flags.useDVIModeForHDMI = (HW_CONFIG == 13 && ENABLEDVI); // default on Murmulator M2 (HW_CONFIG == 13) to use DVI mode for HDMI output
         settings.version = SETTINGS_VERSION;
@@ -378,6 +378,11 @@ namespace FrensSettings
         Frens::f_free(fil);
         Frens::f_free(dir);
         Frens::f_free(fno);
+        // A value out of range (a damaged file) would be refused by the DAC.
+        if (settings.volumeLevel < FRENS_VOLUME_MIN || settings.volumeLevel > FRENS_VOLUME_MAX)
+        {
+            settings.volumeLevel = FRENS_VOLUME_DEFAULT;
+        }
         applyDisplayConstraints(settings);
         printsettings();
     }

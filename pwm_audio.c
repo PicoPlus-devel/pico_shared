@@ -7,6 +7,7 @@
 #include "hardware/irq.h"
 #include "hardware/clocks.h"
 #include "hardware/sync.h"
+#include <math.h>
 
 #define RING_SIZE PWM_AUDIO_RING_FRAMES /* power of two */
 #define RING_MASK (RING_SIZE - 1u)
@@ -18,6 +19,10 @@ static uint32_t wrap_top;               /* PWM counter top: clk_sys / sample rat
 static uint slice_l, slice_r;
 static volatile bool playing;           /* false: holding, waiting for half a ring; read by the producer */
 static bool initialized;
+/* Volume as a Q14 gain, 16384 = the original level (Volume 16). Read by the
+   producer for every sample, written by pwm_audio_set_volume(). */
+#define GAIN_ONE 16384
+static volatile int32_t gain_q14 = GAIN_ONE;
 
 static void __not_in_flash_func(pwm_audio_irq)(void)
 {
@@ -50,7 +55,6 @@ static void __not_in_flash_func(pwm_audio_irq)(void)
         pwm_hw->slice[slice_r].cc = (PWM_AUDIO_PIN_R & 1) ? v : swapped;
 }
 
-#if FRENS_LCD
 uint32_t __not_in_flash_func(pwm_audio_queued_frames)(void)
 {
     // Read the consumer cursor first; either core can ask for the level.
@@ -58,13 +62,19 @@ uint32_t __not_in_flash_func(pwm_audio_queued_frames)(void)
     const uint32_t fill = wr_idx - r;
     return fill <= RING_SIZE ? fill : RING_SIZE;
 }
-#endif
 
 static inline uint32_t to_duty(int s)
 {
     if (s > 32767) s = 32767;
     if (s < -32768) s = -32768;
     return ((uint32_t)(s + 32768) * wrap_top) >> 16;
+}
+
+static inline int clamp16(int s)
+{
+    if (s > 32767) return 32767;
+    if (s < -32768) return -32768;
+    return s;
 }
 
 void __not_in_flash_func(pwm_audio_push)(int left, int right)
@@ -75,12 +85,15 @@ void __not_in_flash_func(pwm_audio_push)(int left, int right)
     uint32_t fill = w - rd_idx;
     if (fill >= RING_SIZE * 3 / 4)
         return;                         /* producer ahead: drop this sample */
+    /* Clamped to 16 bits first, so the product with the gain (at most about
+       2.24 in Q14, Volume +23) stays within 32 bits. to_duty() clips the result. */
+    const int32_t g = gain_q14;
     /* left duty in the low half, right in the high half (see the irq) */
 #if PWM_AUDIO_PIN_R >= 0
-    uint32_t v = to_duty(left) | (to_duty(right) << 16);
+    uint32_t v = to_duty((clamp16(left) * g) >> 14) | (to_duty((clamp16(right) * g) >> 14) << 16);
 #else
-    // One speaker: the mix of both channels at 75 %, as there is no volume setting yet.
-    uint32_t v = to_duty((left + right) * 3 / 8);
+    // One speaker: the mix of both channels at 75 %, the level of Volume 16.
+    uint32_t v = to_duty(((clamp16(left) + clamp16(right)) * 3 / 8 * g) >> 14);
 #endif
     ring[w & RING_MASK] = v;
     w++;
@@ -91,6 +104,15 @@ void __not_in_flash_func(pwm_audio_push)(int left, int right)
     }
     __dmb();
     wr_idx = w;
+}
+
+void pwm_audio_set_volume(int level)
+{
+    if (level > 23)
+        level = 23;
+    /* The lowest step mutes. Level 16 is unity gain, so a settings file from
+       before the Volume setting (which holds 16) sounds as it did. */
+    gain_q14 = (level <= -63) ? 0 : (int32_t)lroundf(GAIN_ONE * powf(10.0f, (float)(level - 16) / 20.0f));
 }
 
 void pwm_audio_init(uint32_t sample_rate)
