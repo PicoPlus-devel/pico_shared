@@ -201,3 +201,75 @@ void PB_FUNC(progress_bar_draw_text)(int y, const char *text,
     pb_draw_centred(fb, 0, y, PB_SCREEN_W / FONT_CHAR_WIDTH,
                     text, col_text, col_bg);
 }
+
+// One glyph row (r = 0..7) of text centred in a field of `cells` glyphs at
+// pixel x, the line version of pb_draw_centred().
+static void pb_row_centred(uint16_t *row, int x, int r, int cells, const char *text,
+                           uint16_t col_text, uint16_t col_bg)
+{
+    int len = 0;
+    if (text) while (text[len] && len < cells) len++;
+    int pad = (cells - len) / 2;
+    uint16_t *dst = row + x;
+    for (int i = 0; i < cells; i++) {
+        int     col   = i - pad;
+        char    c     = (col >= 0 && col < len) ? text[col] : ' ';
+        uint8_t slice = pb_glyphs.rows[pb_glyph_index(c)][r];
+        for (int b = 0; b < FONT_CHAR_WIDTH; b++) {
+            *dst++ = (slice & 1) ? col_text : col_bg;
+            slice >>= 1;
+        }
+    }
+}
+
+void progress_bar_render_row(uint16_t *row, int y, const progress_bar_screen_t *s)
+{
+    for (int x = 0; x < PB_SCREEN_W; x++)
+        row[x] = s->col_bg;
+
+    for (int k = 0; k < 3; k++) {
+        int r = y - s->text_y[k];
+        if (r >= 0 && r < FONT_CHAR_HEIGHT)
+            pb_row_centred(row, 0, r, PB_SCREEN_W / FONT_CHAR_WIDTH, s->text[k],
+                           s->col_text, s->col_bg);
+    }
+    if (y >= PB_STATUS_Y && y < PB_STATUS_Y + FONT_CHAR_HEIGHT)
+        pb_row_centred(row, PB_STATUS_X, y - PB_STATUS_Y, PB_STATUS_CHARS, s->status,
+                       s->col_text, s->col_bg);
+
+    // The bar, as progress_bar_draw() paints it: border in the text colour,
+    // the empty part in the background colour.
+    if (y >= PB_Y && y < PB_Y + PB_H) {
+        uint16_t *bar = row + PB_X;
+        if (y == PB_Y || y == PB_Y + PB_H - 1) {
+            for (int x = 0; x < PB_W; x++) bar[x] = s->col_text;
+        } else {
+            uint32_t fill_px = (s->denom > 0) ? (uint32_t)((uint64_t)s->numer * (PB_W - 2) / s->denom) : 0;
+            if (fill_px > (uint32_t)(PB_W - 2)) fill_px = PB_W - 2;
+            bar[0] = s->col_text;
+            for (int x = 1; x <= (int)fill_px; x++) bar[x] = s->col_fill;
+            bar[PB_W - 1] = s->col_text;
+        }
+    }
+
+    if (y >= PB_LBL_Y && y < PB_LBL_Y + FONT_CHAR_HEIGHT) {
+        uint32_t pct = (s->denom > 0) ? (uint32_t)((uint64_t)s->numer * 100u / s->denom) : 0;
+        if (pct > 100) pct = 100;
+        char lbl[PB_LBL_CHARS + 1];
+        lbl[0] = (pct >= 100) ? (char)('0' + pct / 100) : ' ';
+        lbl[1] = (pct >= 10) ? (char)('0' + (pct / 10) % 10) : ' ';
+        lbl[2] = (char)('0' + pct % 10);
+        lbl[3] = '%';
+        lbl[4] = 0;
+        // pb_row_centred() would centre a string, the label is right-aligned
+        // in its field by its spaces: all four cells are drawn.
+        uint16_t *dst = row + PB_LBL_X;
+        for (int i = 0; i < PB_LBL_CHARS; i++) {
+            uint8_t slice = pb_glyphs.rows[pb_glyph_index(lbl[i])][y - PB_LBL_Y];
+            for (int b = 0; b < FONT_CHAR_WIDTH; b++) {
+                *dst++ = (slice & 1) ? s->col_text : s->col_bg;
+                slice >>= 1;
+            }
+        }
+    }
+}

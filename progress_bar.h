@@ -92,6 +92,24 @@ void progress_bar_draw_status(const char *text, uint16_t col_text, uint16_t col_
  */
 void progress_bar_draw_text(int y, const char *text, uint16_t col_text, uint16_t col_bg);
 
+/*
+ * For a display without a framebuffer (the RP2040 LCD line stream): the whole
+ * progress screen, one pixel row at a time. progress_bar_render_row() fills
+ * row[0..319] with row y (0..239) of the same screen the functions above
+ * build in a framebuffer: the message lines, the status line, the bar and its
+ * percentage label, on col_bg. Text pointers may be null (an empty line).
+ */
+typedef struct
+{
+    const char *text[3];   /* message lines, centred across the screen */
+    int text_y[3];         /* their top pixel rows */
+    const char *status;    /* the line above the bar */
+    uint32_t numer, denom; /* bar fill */
+    uint16_t col_bg, col_text, col_fill;
+} progress_bar_screen_t;
+
+void progress_bar_render_row(uint16_t *row, int y, const progress_bar_screen_t *s);
+
 #ifdef __cplusplus
 }
 #endif

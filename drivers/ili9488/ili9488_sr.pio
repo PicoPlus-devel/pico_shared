@@ -1,0 +1,13 @@
+; Waveshare Pico-Eval-Board LCD bridge (ili9488_sr.c): 16 bits a word, MSB first, on MOSI with
+; SCK as side-set. The bridge's two 74HC4094 shift the bits in on the rising edge; its 74HC4040
+; counts the falling edges and writes the word into the ILI9488 after every 16th.
+; The delays of the three instructions are patched at load time: the pause after a word, the low
+; half (data set up) and the high half of a bit. The pins: low while the machine waits for data.
+.program ili9488_sr
+.side_set 1
+.wrap_target
+    set x, 15        side 0      ; pause after a word (delay patched)
+bitloop:
+    out pins, 1      side 0      ; the bit, SCK low (delay patched: low half)
+    jmp x-- bitloop  side 1      ; SCK high: the bridge takes the bit (delay patched: high half)
+.wrap

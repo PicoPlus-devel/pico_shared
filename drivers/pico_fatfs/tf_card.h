@@ -87,6 +87,16 @@ uint pico_fatfs_get_clk_slow_freq(void);
 */
 uint pico_fatfs_get_clk_fast_freq(void);
 
+#if PICO_FATFS_BUS_HOOKS
+/**
+* Bus hand-over, for a card on an SPI bus that another core also drives (see tf_card.c).
+* Provided by the code that owns the other device. Acquire returns once the bus is free for the
+* card; release hands it back. Called from thread context on one core only.
+*/
+void pico_fatfs_bus_acquire(void);
+void pico_fatfs_bus_release(void);
+#endif
+
 #ifdef __cplusplus
 }
 #endif

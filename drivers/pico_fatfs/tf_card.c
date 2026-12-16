@@ -6,6 +6,22 @@
 
 #include "pico/stdlib.h"
 
+/* PICO_FATFS_BUS_HOOKS: the card shares its SPI bus with another device that is driven from the
+   other core (the RP2040 LCD of HW_CONFIG 21, drivers/pico_lcd/lcd_lines.c). Every disk_*
+   function then takes the bus with pico_fatfs_bus_acquire() before it touches it and hands it
+   back with pico_fatfs_bus_release(): the functions below are compiled as *_unlocked, and the
+   wrappers at the end of this file add the two calls. */
+#if PICO_FATFS_BUS_HOOKS
+#define disk_initialize disk_initialize_unlocked
+#define disk_read disk_read_unlocked
+#define disk_write disk_write_unlocked
+#define disk_ioctl disk_ioctl_unlocked
+static DSTATUS disk_initialize_unlocked(BYTE drv);
+static DRESULT disk_read_unlocked(BYTE drv, BYTE *buff, LBA_t sector, UINT count);
+static DRESULT disk_write_unlocked(BYTE drv, const BYTE *buff, LBA_t sector, UINT count);
+static DRESULT disk_ioctl_unlocked(BYTE drv, BYTE cmd, void *buff);
+#endif
+
 /*--------------------------------------------------------------------------
    SPI and Pin selection
 ---------------------------------------------------------------------------*/
@@ -779,3 +795,44 @@ uint pico_fatfs_get_clk_fast_freq(void)
 {
     return _config.clk_fast;
 }
+
+#if PICO_FATFS_BUS_HOOKS
+#undef disk_initialize
+#undef disk_read
+#undef disk_write
+#undef disk_ioctl
+
+DSTATUS disk_initialize(BYTE drv)
+{
+    pico_fatfs_bus_acquire();
+    DSTATUS st = disk_initialize_unlocked(drv);
+    pico_fatfs_bus_release();
+    return st;
+}
+
+DRESULT disk_read(BYTE drv, BYTE *buff, LBA_t sector, UINT count)
+{
+    pico_fatfs_bus_acquire();
+    DRESULT res = disk_read_unlocked(drv, buff, sector, count);
+    pico_fatfs_bus_release();
+    return res;
+}
+
+#if FF_FS_READONLY == 0
+DRESULT disk_write(BYTE drv, const BYTE *buff, LBA_t sector, UINT count)
+{
+    pico_fatfs_bus_acquire();
+    DRESULT res = disk_write_unlocked(drv, buff, sector, count);
+    pico_fatfs_bus_release();
+    return res;
+}
+#endif
+
+DRESULT disk_ioctl(BYTE drv, BYTE cmd, void *buff)
+{
+    pico_fatfs_bus_acquire();
+    DRESULT res = disk_ioctl_unlocked(drv, cmd, buff);
+    pico_fatfs_bus_release();
+    return res;
+}
+#endif

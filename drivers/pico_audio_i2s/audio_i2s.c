@@ -272,6 +272,14 @@ int __not_in_flash_func(audio_i2s_get_freebuffer_size)()
 	return (read_index - write_index - 1) & AUDIO_RING_MASK;
 }
 
+// Whether the output runs: false before audio_i2s_setup() and after audio_i2s_disable() (the
+// RP2040 menu frees the ring), when audio_i2s_enqueue_sample() must not be called. In RAM: the
+// RP2040 LCD back-end (drivers/pico_lcd/lcd_lines.c) asks before every sample.
+bool __not_in_flash_func(audio_i2s_active)(void)
+{
+	return audio_ring != NULL;
+}
+
 // Current fill level of the I2S ring in permille (0..1000), for audio-clock
 // frame pacing (lets the caller treat the I2S buffer like the HDMI ring).
 int audio_i2s_get_fill_permille()

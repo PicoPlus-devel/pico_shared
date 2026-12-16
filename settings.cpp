@@ -193,7 +193,7 @@ namespace FrensSettings
         settings.horzontalScrollIndex = 0;
         settings.fgcolor = DEFAULT_FGCOLOR;
         settings.bgcolor = DEFAULT_BGCOLOR;
-        settings.flags.useExtAudio = (HW_CONFIG == 13); // default on Murmulator M2 (HW_CONFIG == 13) to use external audio output, otherwise default to HDMI audio 
+        settings.flags.useExtAudio = (HW_CONFIG == 13 || HW_CONFIG == 22); // default on Murmulator M2 (HW_CONFIG == 13) and the Pico-Eval-Board (22, its DAC is the only output) to use external audio output, otherwise default to HDMI audio 
         settings.flags.enableVUMeter = ENABLE_VU_METER ? 1 : 0; // default to ENABLE_VU_METER
         settings.flags.borderMode = THEMEDBORDER;
         settings.flags.dmgLCDPalette = 0; // default DMG LCD Palette, DMG Green

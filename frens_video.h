@@ -2,6 +2,8 @@
 //
 //   HSTX     HDMI through the RP2350's HSTX peripheral (drivers/pico_hdmi), RGB555 framebuffer
 //   LCD      SPI LCD of the Fruit Jam Touch Deck (drivers/pico_lcd), the same API as HSTX
+//   LCD_LINES  SPI LCD on an RP2040 (drivers/pico_lcd/lcd_lines.h): a line queue as on
+//            PicoDVI, RGB444, no framebuffer
 //   PICODVI  pico_lib/dvi, TMDS bit-banged by core1, RGB444; a line queue on the RP2040,
 //            a framebuffer or the line queue on an RP2350 without HSTX pins
 //
@@ -34,6 +36,8 @@ namespace Frens::Video
     {
 #if FRENS_VIDEO_PICODVI
         return dvi_->getFrameCounter();
+#elif FRENS_LCD_LINES
+        return lcd_lines_frame_count();
 #else
         return hstx_getframecounter();
 #endif
@@ -83,13 +87,13 @@ namespace Frens::Video
 
     // ---- one output line: lineBegin(), write line.px, lineEnd() ----------------------------
 
-    // On the PicoDVI line queue, lineBegin() waits for a free line buffer, which is what paces
-    // an emulator there; lineEnd() hands the line to core1. In a framebuffer both only compute
-    // the address. Keep the Line where the app keeps its line pointer today.
+    // On a line queue (PicoDVI, the RP2040 LCD) lineBegin() waits for a free line buffer,
+    // which is what paces an emulator there; lineEnd() hands the line to core1. In a framebuffer
+    // both only compute the address. Keep the Line where the app keeps its line pointer today.
     struct Line
     {
         uint16_t *px; // first pixel of the line
-#if FRENS_VIDEO_LINE_QUEUE
+#if FRENS_VIDEO_PICODVI
         dvi::DVI::LineBuffer *lb; // the queued buffer, only while the line queue is used
 #endif
     };
@@ -98,6 +102,9 @@ namespace Frens::Video
     {
 #if FRENS_VIDEO_FB_ALWAYS
         line.px = hstx_getlineFromFramebuffer(y);
+#elif FRENS_LCD_LINES
+        (void)y;
+        line.px = lcd_lines_get();
 #else
 #if FRENS_VIDEO_FB_RUNTIME
         line.lb = nullptr;
@@ -114,7 +121,9 @@ namespace Frens::Video
 
     __force_inline void lineEnd(Line &line, int y)
     {
-#if FRENS_VIDEO_LINE_QUEUE
+#if FRENS_LCD_LINES
+        lcd_lines_put(y, line.px);
+#elif FRENS_VIDEO_LINE_QUEUE
 #if FRENS_VIDEO_FB_RUNTIME
         if (Frens::isFrameBufferUsed())
             return;
@@ -133,6 +142,8 @@ namespace Frens::Video
     {
 #if FRENS_VIDEO_PICODVI
         return (int)dvi_->getAudioRingBuffer().getFullWritableSize();
+#elif FRENS_LCD_LINES
+        return lcd_lines_audio_free();
 #else
         int packets = HSTX_AUDIO_DI_HIGH_WATERMARK - (int)hstx_di_queue_get_level();
         return packets > 0 ? packets * 4 : 0; // an HDMI audio packet holds 4 samples
@@ -148,6 +159,8 @@ namespace Frens::Video
             return;
         *ring.getWritePointer() = {(int16_t)left, (int16_t)right};
         ring.advanceWritePointer(1);
+#elif FRENS_LCD_LINES
+        lcd_lines_audio_push(left, right);
 #else
         hstx_push_audio_sample(left, right);
 #endif
@@ -177,6 +190,13 @@ namespace Frens::Video
             ring.advanceWritePointer(k);
             n -= k;
         }
+#elif FRENS_LCD_LINES
+        while (n-- > 0)
+        {
+            int l, r;
+            gen(l, r);
+            lcd_lines_audio_push(l, r);
+        }
 #else
         while (n-- > 0)
         {
@@ -187,13 +207,18 @@ namespace Frens::Video
 #endif
     }
 
-    // ---- PicoDVI blank margins (menus use the whole screen) ---------------------------------
+    // ---- blank margins of PicoDVI and the RP2040 LCD (menus use the whole screen) -----------
+    // On the RP2040 LCD the pair also marks a menu: see lcd_lines_menu_enter().
 
     // Stores the blank lines above and below the picture in top and bottom and sets them to 0.
     // Elsewhere nothing happens and top and bottom keep their values.
     __force_inline void marginsSuspend(int &top, int &bottom)
     {
-#if FRENS_VIDEO_HAS_MARGINS
+#if FRENS_LCD_LINES
+        lcd_lines_get_margins(&top, &bottom);
+        lcd_lines_set_margins(0, 0);
+        lcd_lines_menu_enter();
+#elif FRENS_VIDEO_HAS_MARGINS
         top = dvi_->getBlankSettings().top;
         bottom = dvi_->getBlankSettings().bottom;
         dvi_->getBlankSettings().top = 0;
@@ -208,7 +233,10 @@ namespace Frens::Video
     // the display driver up, and the framebuffer keeps its own layout.
     __force_inline void marginsRestore(int top, int bottom)
     {
-#if FRENS_VIDEO_HAS_MARGINS
+#if FRENS_LCD_LINES
+        lcd_lines_set_margins(top, bottom);
+        lcd_lines_menu_leave();
+#elif FRENS_VIDEO_HAS_MARGINS
         if (!Frens::isFrameBufferUsed())
         {
             dvi_->getBlankSettings().top = top;

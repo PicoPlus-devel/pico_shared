@@ -19,8 +19,8 @@
 #include "nespad.h"
 #include "wiipad.h"
 #include "menu_settings.h"
-#if LCD_ST7789
-#include "lcd_video_ext.h"
+#if LCD_ST7789 && FRENS_LCD_FB
+#include "lcd_video_ext.h" // lcd_video_set_invert(); the RP2040 LCD has it in lcd_lines.h
 #endif
 #include "usb_msc.h"
 #include "rtc.h"
@@ -547,6 +547,13 @@ void RomSelect_DrawLine(int line, int selectedRow, int pixelsToSkip = 0)
     WORD fgcolor, bgcolor;
 
     auto pixelRow = WorkLineRom + pixelsToSkip;
+    // The text after an image starts at the image's edge, not on a cell boundary, so the last
+    // cell is cut at the screen edge: it is drawn aside and only its visible part copied. Drawn
+    // in place it ran up to 7 pixels past the line: unseen on DVI (spare room after the line),
+    // but on the RP2040 LCD into the next line buffer and, from the last one, into the panel
+    // driver's settings.
+    const int cutPixels = (pixelsToSkip % SCREENWIDTH) % FONT_CHAR_WIDTH;
+    WORD lastCell[FONT_CHAR_WIDTH];
     const WORD marginColor = NesMenuPalette[s_marginColor];
     // Row of the logical grid; out of range on the blank overscan rows.
     int row = line / FONT_CHAR_HEIGHT - s_rowOffset;
@@ -556,6 +563,8 @@ void RomSelect_DrawLine(int line, int selectedRow, int pixelsToSkip = 0)
     auto firstCharColumnIndex = (pixelsToSkip % SCREENWIDTH) / FONT_CHAR_WIDTH;
     for (auto i = firstCharColumnIndex; i < MAX_SCREEN_COLS; ++i)
     {
+        if (cutPixels && i == MAX_SCREEN_COLS - 1)
+            pixelRow = lastCell;
         int col = i - s_colOffset;
         if (!rowInGrid || col < 0 || col >= SCREEN_COLS)
         {
@@ -596,6 +605,9 @@ void RomSelect_DrawLine(int line, int selectedRow, int pixelsToSkip = 0)
             pixelRow++;
         }
     }
+    if (cutPixels)
+        memcpy(WorkLineRom + SCREENWIDTH - (FONT_CHAR_WIDTH - cutPixels), lastCell,
+               (FONT_CHAR_WIDTH - cutPixels) * sizeof(WORD));
     return;
 }
 
@@ -1029,6 +1041,12 @@ void waitForNoButtonPress()
 }
 void menuPumpBlankFrames(int count)
 {
+#if FRENS_LCD
+    // The callers wait for an HDMI monitor to show the new signal (about 3 s). An LCD shows
+    // every frame at once: only a few black frames, for the sound to start cleanly.
+    if (count > 10)
+        count = 10;
+#endif
     int margintop = 0, marginbottom = 0;
     Frens::Video::marginsSuspend(margintop, marginbottom);
 #if FRENS_VIDEO_PICODVI
@@ -1050,9 +1068,16 @@ void menuPumpBlankFrames(int count)
 
             for (int line = 0; line < SCREENHEIGHT; line++)
             {
+#if FRENS_LCD_LINES
+                Frens::Video::Line l;
+                Frens::Video::lineBegin(l, line);
+                memset(l.px, 0, SCREENWIDTH * sizeof(uint16_t));
+                Frens::Video::lineEnd(l, line);
+#else
                 auto b = dvi_->getLineBuffer();
                 memset(b->data(), 0, SCREENWIDTH * sizeof(uint16_t));
                 dvi_->setLineBuffer(line, b);
+#endif
             }
 #if FRAMEBUFFERISPOSSIBLE
         }
@@ -1776,7 +1801,7 @@ static bool showUsbDriveScreen()
     drawAllLines(-1);
     Menu_LoadFrame();
 
-#if !HSTX
+#if FRENS_VIDEO_PICODVI
     // Line-buffer DVI (no framebuffer, i.e. RP2040): core0 has to hand the DVI
     // driver a scanline every 63.5us and only five line buffers of slack, about
     // 317us. A single 512-byte SD read costs roughly 205us and the host reads
@@ -4254,7 +4279,7 @@ int showSettingsMenu(bool calledFromGame)
     bool invertKeep = invertSaved;
 #endif
     // Ensure current screenMode is valid; if not, pick first available
-#if !HSTX
+#if FRENS_VIDEO_PICODVI
     {
         int cur = static_cast<int>(working.screenMode);
         if (cur < 0 || cur > 3 || !g_available_screen_modes[cur])
