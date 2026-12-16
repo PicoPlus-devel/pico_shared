@@ -109,7 +109,9 @@
 #if !CFG_TUH_RPI_PIO_USB && !FRENS_USB_MSC
 #define CFG_TUSB_RHPORT0_MODE OPT_MODE_HOST
 #endif
-#if FRENS_USB_CDC_STDIO && !CFG_TUH_RPI_PIO_USB
+// An RP2040 LCD board (HW_CONFIG 21) may still take the console there for bring-up builds: it
+// then has no USB host at all (Frens::initAll does not start one).
+#if FRENS_USB_CDC_STDIO && !CFG_TUH_RPI_PIO_USB && !FRENS_LCD
 #error "FRENS_USB_CDC_STDIO needs the USB host on PIO USB: the native port is the console"
 #endif
 

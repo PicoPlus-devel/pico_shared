@@ -19,8 +19,8 @@
 #include "nespad.h"
 #include "wiipad.h"
 #include "menu_settings.h"
-#if LCD_ST7789
-#include "lcd_video_ext.h"
+#if LCD_ST7789 && FRENS_LCD_FB
+#include "lcd_video_ext.h" // lcd_video_set_invert(); the RP2040 LCD has it in lcd_lines.h
 #endif
 #include "usb_msc.h"
 #include "rtc.h"
@@ -32,6 +32,7 @@
 #include "DefaultSS.h"
 #include <stdint.h>
 #include "wavplayer.h"
+#include "volumetune.h"
 const int8_t *g_settings_visibility;
 const uint8_t *g_available_screen_modes;
 
@@ -417,6 +418,7 @@ int Menu_LoadFrame()
 #endif
     // play audio stream if active and not paused
     wavplayer::pump(wavplayer::sample_rate() / 60);
+    volumetune::pump(); // the Volume tune, while the settings menu has Volume selected
     return count;
 }
 
@@ -545,6 +547,13 @@ void RomSelect_DrawLine(int line, int selectedRow, int pixelsToSkip = 0)
     WORD fgcolor, bgcolor;
 
     auto pixelRow = WorkLineRom + pixelsToSkip;
+    // The text after an image starts at the image's edge, not on a cell boundary, so the last
+    // cell is cut at the screen edge: it is drawn aside and only its visible part copied. Drawn
+    // in place it ran up to 7 pixels past the line: unseen on DVI (spare room after the line),
+    // but on the RP2040 LCD into the next line buffer and, from the last one, into the panel
+    // driver's settings.
+    const int cutPixels = (pixelsToSkip % SCREENWIDTH) % FONT_CHAR_WIDTH;
+    WORD lastCell[FONT_CHAR_WIDTH];
     const WORD marginColor = NesMenuPalette[s_marginColor];
     // Row of the logical grid; out of range on the blank overscan rows.
     int row = line / FONT_CHAR_HEIGHT - s_rowOffset;
@@ -554,6 +563,8 @@ void RomSelect_DrawLine(int line, int selectedRow, int pixelsToSkip = 0)
     auto firstCharColumnIndex = (pixelsToSkip % SCREENWIDTH) / FONT_CHAR_WIDTH;
     for (auto i = firstCharColumnIndex; i < MAX_SCREEN_COLS; ++i)
     {
+        if (cutPixels && i == MAX_SCREEN_COLS - 1)
+            pixelRow = lastCell;
         int col = i - s_colOffset;
         if (!rowInGrid || col < 0 || col >= SCREEN_COLS)
         {
@@ -594,6 +605,9 @@ void RomSelect_DrawLine(int line, int selectedRow, int pixelsToSkip = 0)
             pixelRow++;
         }
     }
+    if (cutPixels)
+        memcpy(WorkLineRom + SCREENWIDTH - (FONT_CHAR_WIDTH - cutPixels), lastCell,
+               (FONT_CHAR_WIDTH - cutPixels) * sizeof(WORD));
     return;
 }
 
@@ -1027,6 +1041,12 @@ void waitForNoButtonPress()
 }
 void menuPumpBlankFrames(int count)
 {
+#if FRENS_LCD
+    // The callers wait for an HDMI monitor to show the new signal (about 3 s). An LCD shows
+    // every frame at once: only a few black frames, for the sound to start cleanly.
+    if (count > 10)
+        count = 10;
+#endif
     int margintop = 0, marginbottom = 0;
     Frens::Video::marginsSuspend(margintop, marginbottom);
 #if FRENS_VIDEO_PICODVI
@@ -1048,9 +1068,16 @@ void menuPumpBlankFrames(int count)
 
             for (int line = 0; line < SCREENHEIGHT; line++)
             {
+#if FRENS_LCD_LINES
+                Frens::Video::Line l;
+                Frens::Video::lineBegin(l, line);
+                memset(l.px, 0, SCREENWIDTH * sizeof(uint16_t));
+                Frens::Video::lineEnd(l, line);
+#else
                 auto b = dvi_->getLineBuffer();
                 memset(b->data(), 0, SCREENWIDTH * sizeof(uint16_t));
                 dvi_->setLineBuffer(line, b);
+#endif
             }
 #if FRAMEBUFFERISPOSSIBLE
         }
@@ -1774,7 +1801,7 @@ static bool showUsbDriveScreen()
     drawAllLines(-1);
     Menu_LoadFrame();
 
-#if !HSTX
+#if FRENS_VIDEO_PICODVI
     // Line-buffer DVI (no framebuffer, i.e. RP2040): core0 has to hand the DVI
     // driver a scanline every 63.5us and only five line buffers of slack, about
     // 317us. A single 512-byte SD read costs roughly 205us and the host reads
@@ -4171,6 +4198,11 @@ int showSettingsMenu(bool calledFromGame)
     int margintop = 0;
     int marginbottom = 0;
     settingsActive = true;
+    // The Volume tune never outlives the menu, whichever way it is left.
+    struct VolumeTuneStop
+    {
+        ~VolumeTuneStop() { volumetune::stop(); }
+    } volumeTuneStop;
     // Re-seed the FDS preview from the live current side on every menu
     // open. The render switch fills it in on first draw.
     s_fdsPendingChoice = -1;
@@ -4247,7 +4279,7 @@ int showSettingsMenu(bool calledFromGame)
     bool invertKeep = invertSaved;
 #endif
     // Ensure current screenMode is valid; if not, pick first available
-#if !HSTX
+#if FRENS_VIDEO_PICODVI
     {
         int cur = static_cast<int>(working.screenMode);
         if (cur < 0 || cur > 3 || !g_available_screen_modes[cur])
@@ -4824,10 +4856,10 @@ int showSettingsMenu(bool calledFromGame)
             //     value = working.flags.fruitJamEnableInternalSpeaker ? "ON" : "OFF";
             //     break;
             // }
-            case MenuSettingsIndex::MOPT_FRUITJAM_VOLUME_CONTROL:
+            case MenuSettingsIndex::MOPT_VOLUME_CONTROL:
             {
-                label = "Fruit Jam Volume Control";
-                sprintf(valueBuf, "%d", working.fruitjamVolumeLevel);
+                label = "Volume";
+                sprintf(valueBuf, "%d", working.volumeLevel);
                 value = valueBuf;
                 break;
             }
@@ -5225,26 +5257,9 @@ int showSettingsMenu(bool calledFromGame)
                              : rowStartOptions + (selectedOptionIndex - firstVisibleOption);
         drawAllLines(displayRow);
     }; // redraw lambda
-    // for volume control option: initialize audio stream
-#if USE_I2S_AUDIO == PICO_AUDIO_I2S_DRIVER_TLV320
-    // Initialize menu music
-    /// wavplayer::init_memory();
-    // Optional: set offset and/or switch to file
-    // wavplayer::set_offset_seconds(0.8f); // skip initial silence
-    // Uncomment to stream from a file on SD (must be a valid PCM 16-bit stereo WAV)
-    char wavPath[40];
-    strcpy(wavPath, RECORDEDSAMPLEFILE);
-    if (!Frens::fileExists(wavPath))
-    {
-        snprintf(wavPath, sizeof(wavPath), DEFAULTSAMPLEFILEFORMAT, FrensSettings::getEmulatorTypeString());
-        printf("Menu music file not found at /soundrecorder.wav, trying %s\n", wavPath);
-    }
-    if (wavplayer::use_file(wavPath))
-    {
-
-        printf("Streaming menu music from file.\n");
-        // wavplayer::resume();
-    }
+#if FRENS_VOLUME_CONTROL && PICO_RP2350
+    // A WAV started in the ROM browser would play into the same output as the Volume tune.
+    wavplayer::reset();
 #endif
 
     waitForNoButtonPress();
@@ -5275,17 +5290,9 @@ int showSettingsMenu(bool calledFromGame)
         {
             optIndex = visibleIndices[selectedOptionIndex];
         }
-#if USE_I2S_AUDIO == PICO_AUDIO_I2S_DRIVER_TLV320 && PICO_RP2350
-        if (optIndex == MOPT_FRUITJAM_VOLUME_CONTROL)
-        {
-            // resume audio stream for volume adjustment feedback
-            wavplayer::resume();
-        }
-        else
-        {
-            // pause audio stream
-            wavplayer::pause();
-        }
+#if FRENS_VOLUME_CONTROL
+        // The Volume tune plays while Volume is selected, so each step can be heard.
+        volumetune::select(optIndex == MOPT_VOLUME_CONTROL);
 #endif
         if (pushed)
         {
@@ -5437,20 +5444,14 @@ int showSettingsMenu(bool calledFromGame)
                         // visibleIndices gate at the top of this function.
                         if (pad & A)
                         {
-                            // Close the menu music file first. USB drive mode
-                            // unmounts FatFs and hands the raw card to a PC, so
-                            // no file handle may stay open across it - and this
-                            // function opened one itself further up.
+                            // Close any WAV file first. USB drive mode unmounts
+                            // FatFs and hands the raw card to a PC, so no file
+                            // handle may stay open across it.
                             wavplayer::reset();
                             if (showUsbDriveScreen())
                             {
                                 mediaChanged = true;
                             }
-#if USE_I2S_AUDIO == PICO_AUDIO_I2S_DRIVER_TLV320
-                            // Re-open it against the remounted volume so the
-                            // volume option still previews audio.
-                            wavplayer::use_file(wavPath);
-#endif
                             startFrames = -1; // re-seed idle counter: frames spent
                                               // in USB drive mode are not idle time
                         }
@@ -5641,22 +5642,22 @@ int showSettingsMenu(bool calledFromGame)
                     //     working.flags.fruitJamEnableInternalSpeaker = !working.flags.fruitJamEnableInternalSpeaker;
                     //     break;
                     // }
-                    case MOPT_FRUITJAM_VOLUME_CONTROL:
+                    case MOPT_VOLUME_CONTROL:
                     {
                         if (right)
                         {
-                            if (working.fruitjamVolumeLevel < 23)
+                            if (working.volumeLevel < FRENS_VOLUME_MAX)
                             {
-                                working.fruitjamVolumeLevel++;
-                                EXT_AUDIO_SETVOLUME(working.fruitjamVolumeLevel);
+                                working.volumeLevel++;
+                                Frens::setVolume(working.volumeLevel);
                             }
                         }
                         else
                         {
-                            if (working.fruitjamVolumeLevel > -63)
+                            if (working.volumeLevel > FRENS_VOLUME_MIN)
                             {
-                                working.fruitjamVolumeLevel--;
-                                EXT_AUDIO_SETVOLUME(working.fruitjamVolumeLevel);
+                                working.volumeLevel--;
+                                Frens::setVolume(working.volumeLevel);
                             }
                         }
                         break;
@@ -5944,12 +5945,13 @@ int showSettingsMenu(bool calledFromGame)
         Frens::Video::marginsRestore(margintop, marginbottom);
         // Speaker can be muted/unmuted from settings menu
         //EXT_AUDIO_MUTE_INTERNAL_SPEAKER(settings.flags.fruitJamEnableInternalSpeaker == 0);
-        EXT_AUDIO_SETVOLUME(settings.fruitjamVolumeLevel);
         Frens::PaceFrames60fps(true, true);
         //Frens::waitForVSync();
     }
-#if USE_I2S_AUDIO == PICO_AUDIO_I2S_DRIVER_TLV320
-    wavplayer::reset(); // stop menu music
+    // The saved volume: a change left without SAVE must not stay audible (ROM browser too).
+    Frens::setVolume(settings.volumeLevel);
+#if FRENS_VOLUME_CONTROL && PICO_RP2350
+    wavplayer::reset(); // as at the start: no WAV from before the menu resumes
 #endif
     settingsActive = false; 
     Frens::PaceFrames60fps(true); // ensure normal timing after menu
@@ -7148,7 +7150,7 @@ void menu(const char *title, char *errorMessage, bool isFatal, bool showSplash, 
                     wavplayer::reset();
                     if (wavplayer::use_file(fullWavPath))
                     {
-                        EXT_AUDIO_SETVOLUME(settings.fruitjamVolumeLevel);
+                        Frens::setVolume(settings.volumeLevel);
                         wavplayer::resume();
                         strncpy(lastWavPath, fullWavPath, FF_MAX_LFN - 1);
                         lastWavPath[FF_MAX_LFN - 1] = '\0';

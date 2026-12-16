@@ -40,10 +40,10 @@
 #include "gpio_gamepad.h"
 #include "pwm_audio.h"
 #include "rtc.h"
-#if HSTX
+#if HSTX || FRENS_LCD_LINES
 #include "progress_bar.h"
 #endif
-#if FRENS_LCD
+#if FRENS_LCD_FB
 #include "lcd_video_ext.h"
 #endif
 
@@ -67,9 +67,19 @@ static void (*preVideoInitTask)(void) = nullptr;
 // flashProgressBegin() when a write into flash needs the screen first.
 static bool hstxStarted = false;
 #endif
-#if !HSTX
+#if FRENS_LCD_LINES
+// The panel and core1's line engine: started by initDVandAudio(), or earlier by
+// flashProgressBegin() when a write into flash needs the screen first. initAll()
+// records its margins and audio buffer size before that can happen.
+static bool lcdLinesStarted = false;
+static int lcdMarginTop = 0, lcdMarginBottom = 0;
+static size_t lcdAudioSamples = 256;
+#endif
+#if FRENS_VIDEO_PICODVI
 std::unique_ptr<dvi::DVI> dvi_;
 util::ExclusiveProc exclProc_;
+#endif
+#if !HSTX
 static volatile bool vsync = false;
 static void (*vsyncWaitTask)(void) = nullptr;
 // Returns the active audio output buffer's fill level in permille (0..1000).
@@ -846,6 +856,17 @@ const char *storage_get_flash_manufacturer_name(uint8_t manufacturerId)
         // sleep_ms(1000);
 
         printf("Mounting SDcard ");
+#if FRENS_LCD_LINES
+        // The LCD and any other device on its bus must not take the card's commands for theirs.
+        gpio_init(LCD_PIN_CS);
+        gpio_put(LCD_PIN_CS, 1);
+        gpio_set_dir(LCD_PIN_CS, GPIO_OUT);
+#if LCD_PIN_HOLD_HIGH >= 0
+        gpio_init(LCD_PIN_HOLD_HIGH);
+        gpio_put(LCD_PIN_HOLD_HIGH, 1);
+        gpio_set_dir(LCD_PIN_HOLD_HIGH, GPIO_OUT);
+#endif
+#endif
 
         static pico_fatfs_spi_config_t config = {
             SDCARD_SPI,
@@ -873,6 +894,33 @@ const char *storage_get_flash_manufacturer_name(uint8_t manufacturerId)
         }
 
         fr = f_mount(&sdFs(), "", 1);
+#ifdef SDCARD_ALT_PIN_SCK
+        if (fr != FR_OK)
+        {
+            // Not found: try the board's other card wiring (HW_CONFIG 21: jumpers on B), by PIO SPI
+            static pico_fatfs_spi_config_t alt = {
+                nullptr,
+                CLK_SLOW_DEFAULT,
+                CLK_FAST_DEFAULT_PIO,
+                SDCARD_ALT_PIN_MISO,
+                SDCARD_ALT_PIN_CS,
+                SDCARD_ALT_PIN_SCK,
+                SDCARD_ALT_PIN_MOSI,
+                true // use internal pullup
+            };
+            printf("error %d, trying SCK %d, MOSI %d, MISO %d, CS %d...", fr, SDCARD_ALT_PIN_SCK,
+                   SDCARD_ALT_PIN_MOSI, SDCARD_ALT_PIN_MISO, SDCARD_ALT_PIN_CS);
+            if (pico_fatfs_set_config(&alt))
+                fatfsUsesPioSpi = false;
+            else
+            {
+                if (!fatfsUsesPioSpi)
+                    pico_fatfs_config_spi_pio(SDCARD_PIO, pio_claim_unused_sm(SDCARD_PIO, true));
+                fatfsUsesPioSpi = true;
+            }
+            fr = f_mount(&sdFs(), "", 1);
+        }
+#endif
         if (fr != FR_OK)
         {
             snprintf(ErrorMessage, ERRORMESSAGESIZE, "SD card mount error: %d", fr);
@@ -1011,8 +1059,15 @@ const char *storage_get_flash_manufacturer_name(uint8_t manufacturerId)
             break;
         }
 
-#if !HSTX
+#if FRENS_VIDEO_PICODVI
         dvi_->setScanLine(scanLine);
+#elif FRENS_LCD_LINES
+        // No scanlines on an LCD. The 8:7 modes show the LCD's own view (settings.lcd.view).
+        lcd_lines_set_view(!scaleMode8_7_ ? (LCD_ILI9488_SR && lcdViewsOffered() ? LCD_LINES_VIEW_ORIGINAL_256 // the slow bridge: send the picture only
+                                                                                  : LCD_LINES_VIEW_ORIGINAL)
+                           : settings.lcd.view == (uint8_t)LcdView::FULL_WIDTH ? LCD_LINES_VIEW_FULL
+                                                                                : LCD_LINES_VIEW_8_7);
+        (void)scanLine;
 #else
 #if FRENS_LCD
         // The LCD's own settings (settings.lcd): what the 8:7 switch below shows, and whether a
@@ -1718,7 +1773,7 @@ const char *storage_get_flash_manufacturer_name(uint8_t manufacturerId)
             f_free(rec);
         }
     }
-#if !HSTX
+#if FRENS_VIDEO_PICODVI
     /// @brief Render function in core1 to render line by line
     /// @param
     /// @return
@@ -2061,9 +2116,53 @@ const char *storage_get_flash_manufacturer_name(uint8_t manufacturerId)
 #endif
 #endif
     }
+#if FRENS_LCD_LINES
+    // Bring up the RP2040 LCD: the panel, then core1's line engine. Once only: a second call
+    // (initDVandAudio() after flashProgressBegin()) just sets the margins the game wants.
+    static void startLcdLines(int marginTop, int marginBottom, size_t audioBufferSize)
+    {
+        if (lcdLinesStarted)
+        {
+            lcd_lines_set_margins(marginTop, marginBottom);
+            return;
+        }
+        lcd_lines_config_t c = {};
+        c.panel.spi = LCD_SPI;
+        c.panel.pin_sck = LCD_PIN_SCK;
+        c.panel.pin_mosi = LCD_PIN_MOSI;
+        c.panel.pin_miso = LCD_PIN_MISO;
+        c.panel.pin_cs = LCD_PIN_CS;
+        c.panel.pin_dc = LCD_PIN_DC;
+        c.panel.pin_rst = LCD_PIN_RST;
+        c.panel.pin_bl = LCD_PIN_BL;
+        c.panel.pin_hold_high = LCD_PIN_HOLD_HIGH;
+        c.panel.write_hz = LCD_SPI_MAX_HZ;
+        c.panel.read_hz = 6000000;
+        c.panel.spi_mode = 3; // no gap between pixel frames
+        c.panel.flip_x = LCD_FLIP_X;
+        c.panel.flip_y = LCD_FLIP_Y;
+        // the card on the panel's bus (HW_CONFIG 21 with its jumpers on A)
+        c.sd_on_bus = !fatfsUsesPioSpi && SDCARD_SPI == LCD_SPI;
+        c.margin_top = marginTop;
+        c.margin_bottom = marginBottom;
+        c.audio_rate = DVIAUDIOFREQ;
+        c.audio_samples = audioBufferSize;
+        if (!lcd_lines_init(&c))
+            printf("LCD: the panel does not answer\n");
+        printf("LCD: line engine, SD card %s the LCD's bus\n", c.sd_on_bus ? "on" : "not on");
+        static uint32_t core1_stack[512 / sizeof(uint32_t)];
+        multicore_launch_core1_with_stack(lcd_lines_core1_main, core1_stack, sizeof(core1_stack));
+        lcdLinesStarted = true;
+    }
+#endif
+
     void initDVandAudio(int marginTop, int marginBottom, size_t audioBufferSize)
     {
-#if !HSTX
+#if FRENS_LCD_LINES
+        // The RP2040 LCD: the panel and core1 come up here, unless a write into flash
+        // (flashProgressBegin()) started them already.
+        startLcdLines(marginTop, marginBottom, audioBufferSize);
+#elif FRENS_VIDEO_PICODVI
         dvi_ = std::make_unique<dvi::DVI>(pio0, &DVICONFIG,
                                           dvi::getTiming640x480p60Hz());
 
@@ -2195,6 +2294,86 @@ const char *storage_get_flash_manufacturer_name(uint8_t manufacturerId)
         flashProgressFill(0);
         flashProgressShown = false;
     }
+#elif FRENS_LCD_LINES
+    // The same progress screen on the RP2040 LCD, see FrensHelpers.h and the HSTX version
+    // above. The LCD has no framebuffer: every change sends the whole screen, 240 rows,
+    // through the line engine, which flashProgressBegin() starts when initAll() has not
+    // done that yet. The panel keeps the picture between sends; core1 runs from RAM, so
+    // the erases and programs do not stop it, and the card reads in between go through
+    // the bus hand-over as in the menu. RGB444.
+    static constexpr uint16_t FP_COL_BG = 0x0FFF;   // white
+    static constexpr uint16_t FP_COL_TEXT = 0x0000; // black, also the bar border
+    static constexpr uint16_t FP_COL_FILL = 0x00F0; // green
+    static constexpr uint32_t FP_DONE_MIN_MS = 300;
+    static bool flashProgressShown = false;
+    static char fpTitle[48], fpName[48], fpStatus[40];
+    static progress_bar_screen_t fpScreen;
+
+    static void flashProgressSend(bool blank)
+    {
+        for (int y = 0; y < LCD_LINES_HEIGHT; y++)
+        {
+            uint16_t *px = lcd_lines_get();
+            if (blank)
+                memset(px, 0, LCD_LINES_WIDTH * sizeof(uint16_t));
+            else
+                progress_bar_render_row(px, y, &fpScreen);
+            lcd_lines_put(y, px);
+        }
+    }
+
+    void flashProgressBegin(const char *title, const char *name)
+    {
+        startLcdLines(lcdMarginTop, lcdMarginBottom, lcdAudioSamples);
+        lcd_lines_set_margins(0, 0); // the whole screen, the game's margins come back at the end
+        snprintf(fpTitle, sizeof(fpTitle), "%s", title ? title : "");
+        snprintf(fpName, sizeof(fpName), "%s", name ? name : "");
+        fpStatus[0] = 0;
+        fpScreen = {};
+        fpScreen.text[0] = fpTitle;
+        fpScreen.text[1] = fpName;
+        fpScreen.text[2] = "Do not power off.";
+        fpScreen.text_y[0] = 96;
+        fpScreen.text_y[1] = 112;
+        fpScreen.text_y[2] = 128;
+        fpScreen.status = fpStatus;
+        fpScreen.numer = 0;
+        fpScreen.denom = 100;
+        fpScreen.col_bg = FP_COL_BG;
+        fpScreen.col_text = FP_COL_TEXT;
+        fpScreen.col_fill = FP_COL_FILL;
+        flashProgressShown = true;
+        flashProgressSend(false);
+    }
+
+    void flashProgressUpdate(uint32_t done, uint32_t total)
+    {
+        if (!flashProgressShown)
+            return;
+        snprintf(fpStatus, sizeof(fpStatus), "Writing %lu/%lu KB", (unsigned long)(done / 1024),
+                 (unsigned long)((total + 1023) / 1024));
+        fpScreen.numer = done;
+        fpScreen.denom = total;
+        flashProgressSend(false);
+    }
+
+    void flashProgressEnd(bool ok)
+    {
+        if (!flashProgressShown)
+            return;
+        if (ok)
+        {
+            // An arcade cache counts the bytes it programs against the size of
+            // the slot it erased, which ends a little short of 100%.
+            snprintf(fpStatus, sizeof(fpStatus), "Done");
+            fpScreen.numer = fpScreen.denom = 1;
+            flashProgressSend(false);
+            sleep_ms(FP_DONE_MIN_MS);
+        }
+        lcd_lines_set_margins(lcdMarginTop, lcdMarginBottom);
+        flashProgressSend(true);
+        flashProgressShown = false;
+    }
 #endif
 
     // newlib's malloc grows the heap by sbrk'ing the *whole* request, even when the
@@ -2206,9 +2385,9 @@ const char *storage_get_flash_manufacturer_name(uint8_t manufacturerId)
     // with "Out of memory".
     // Claiming all heap RAM once at boot, and keeping free() from handing it back,
     // means malloc never needs sbrk again and every allocation sees all free memory.
-    // Only done without PSRAM: with it, f_malloc does not touch SRAM, and some
-    // emulators (SNES) balance their own SRAM-first/PSRAM-fallback buffers against
-    // the current behaviour.
+    // initAll() does it on every board, with PSRAM too: there, an SRAM buffer the
+    // emulator allocates itself (an audio ring, a SRAM-first buffer with a PSRAM
+    // fallback) could otherwise fail with enough SRAM free.
     void claimHeap()
     {
         mallopt(M_TRIM_THRESHOLD, INT_MAX);
@@ -2241,6 +2420,12 @@ const char *storage_get_flash_manufacturer_name(uint8_t manufacturerId)
     {
         dumpHeapStats("initAll/enter");
         byteSwapped = swapbytes;
+#if FRENS_LCD_LINES
+        // for startLcdLines() when flashProgressBegin() needs the screen before initDVandAudio()
+        lcdMarginTop = marginTop;
+        lcdMarginBottom = marginBottom;
+        lcdAudioSamples = audiobufferSize;
+#endif
         bool ok = false;
         int rc = initLed();
         dumpHeapStats("initAll/initLed");
@@ -2250,10 +2435,10 @@ const char *storage_get_flash_manufacturer_name(uint8_t manufacturerId)
         }
        
         dumpHeapStats("initAll/preInitPsram");
+        claimHeap();
+        dumpHeapStats("initAll/claimHeap");
         if (initPsram() == false)
-        {
-            claimHeap();
-            dumpHeapStats("initAll/claimHeap");
+        {       
             printf("PSRAM not enabled, using flash for rom storage\n");
             auto flashcap = storage_get_flash_capacity();
             printf("Flash capacity: %d bytes (%d Kbytes)\n", flashcap, flashcap / 1024);
@@ -2365,6 +2550,11 @@ const char *storage_get_flash_manufacturer_name(uint8_t manufacturerId)
         }
         else
         {
+#if FRENS_USB_CDC_STDIO
+            // Without PIO USB the console has the native port (a bring-up build, tusb_config.h):
+            // no USB host then. tuh_task() returns at once while the host stack is not started.
+            printf("Built-in USB port is the console: no USB host.\n");
+#else
             printf("Using internal USB.\n");
 #if FRENS_USB_MSC
             // The argument-less tusb_init() brings up every enabled stack, and with
@@ -2378,10 +2568,13 @@ const char *storage_get_flash_manufacturer_name(uint8_t manufacturerId)
 #else
             tusb_init();
 #endif
+#endif // FRENS_USB_CDC_STDIO
         }
         dumpHeapStats("initAll/postTusbInit");
 #endif
-#if !HSTX
+#if FRENS_LCD_LINES
+        // core1 runs the line engine since initDVandAudio(), see startLcdLines()
+#elif !HSTX
         // Add a small stack for core1
         static uint32_t core1_stack[512 / sizeof(uint32_t)];
 #if FRAMEBUFFERISPOSSIBLE
@@ -2402,6 +2595,7 @@ const char *storage_get_flash_manufacturer_name(uint8_t manufacturerId)
         // TODO: DMA chan 1-3 are used for PIO0, chan 4-7 for PIO1, Assuming PIO1 is used for audio.
         EXT_AUDIO_SETUP(USE_I2S_AUDIO, DVIAUDIOFREQ, GetUnUsedDMAChan(4)); // Initialize external audio if needed
         pwm_audio_init(DVIAUDIOFREQ);                                      // PWM audio jack, if the board has one
+        setVolume(settings.volumeLevel);                                   // the saved Volume, from boot on (DAC and PWM)
         frens_rtc_init();                                                  // Real-time clock, if fitted: sets time(). After the DAC: shares its I2C bus
         srand(get_rand_32());                                              // Seed the random number generator with a random value
 #if ENABLE_VU_METER
@@ -2734,6 +2928,12 @@ const char *storage_get_flash_manufacturer_name(uint8_t manufacturerId)
 #endif
         set_sys_clock_khz(cpuFreqKHz, true);
         sleep_ms(100);
+#if FRENS_LCD_LINES
+        // The SDK leaves clk_peri at 48 MHz from PLL_USB on the RP2040, which caps the LCD's SPI
+        // clock at 24 MHz. From clk_sys it is clk_sys / 4: 63 MHz at 252 MHz.
+        clock_configure(clk_peri, 0, CLOCKS_CLK_PERI_CTRL_AUXSRC_VALUE_CLKSRC_PLL_SYS,
+                        clock_get_hz(clk_sys), clock_get_hz(clk_sys));
+#endif
 #else
         if (cpuFreqKHz >= 378000)
         {
@@ -3083,7 +3283,7 @@ const char *storage_get_flash_manufacturer_name(uint8_t manufacturerId)
         // place attract mode can watch the controls and the clock.
         attractPoll();
 #endif
-#if FRENS_LCD
+#if FRENS_LCD_FB
         // the LCD engine's findings (a panel found reset) on the console
         lcd_video_poll_log();
 #endif
@@ -3092,6 +3292,13 @@ const char *storage_get_flash_manufacturer_name(uint8_t manufacturerId)
     bool isHeadPhoneJackConnected()
     {
         return extSpeakerEnabled;
+    }
+
+    void setVolume(int level)
+    {
+        level = std::clamp(level, FRENS_VOLUME_MIN, FRENS_VOLUME_MAX);
+        EXT_AUDIO_SETVOLUME(level);  // TLV320 DAC; no-op without one
+        pwm_audio_set_volume(level); // PWM output; no-op without one
     }
 }
 // C-compatible wrappers

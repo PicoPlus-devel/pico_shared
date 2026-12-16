@@ -887,80 +887,225 @@ elseif ( HW_CONFIG EQUAL 20 )
     #   SD card : SPI1 SCK 10, MOSI 11, MISO 12, CS 13.
     #   LED     : GPIO 22, active low, kept off.
     #   UART    : TX 0, RX 1, on the expansion connector.
-    # RP2350 only: bld.sh implies -2 and refuses -r. The PicoPlus Pocket (other pins, PSRAM)
-    # needs a profile of its own.
+    # With a Pico 2 (bld.sh -2; -r is refused) the RP2350 LCD back-end, with a Raspberry Pi Pico
+    # (bld.sh without -2) the RP2040 line engine (drivers/pico_lcd/lcd_lines.c). The PicoPlus Pocket
+    # (other pins, PSRAM) needs a profile of its own.
     # --------------------------------------------------------------------
     if (NOT PICO_BOARD)
         set(PICO_BOARD pico2 CACHE STRING "PicoPocket module")
     endif()
     if (PICO_BOARD STREQUAL "pimoroni_pico_plus2_rp2350")
-        set(PSRAM_CS_PIN 47) # PIMORONI_PICO_PLUS2_PSRAM_CS_PIN in the Pico SDK
+        set(PSRAM_CS_PIN 47 CACHE STRING "Select the GPIO pin for PSRAM chip select") # PIMORONI_PICO_PLUS2_PSRAM_CS_PIN in the Pico SDK
+        set(PICO_PLATFORM rp2350-arm-s) # not a cache variable: RP2350 Arm only
     elseif (PICO_BOARD STREQUAL "pico2")
-        set(PSRAM_CS_PIN 0) # standard Pico 2 has no external PSRAM
+        set(PSRAM_CS_PIN 0 CACHE STRING "Select the GPIO pin for PSRAM chip select") # standard Pico 2 has no external PSRAM
+        set(PICO_PLATFORM rp2350-arm-s) # not a cache variable: RP2350 Arm only
+    elseif (PICO_BOARD STREQUAL "pico")
+        # RP2040: the line engine addresses the panel in landscape rows. LCD_MADCTL is the
+        # row-order value that shows the picture of the RP2350 back-end's MADCTL 40 (column
+        # order with LCD_FLIP_Y).
+        set(LCD_ROW_MAJOR 1 CACHE BOOL "Address the panel in landscape rows (RP2040 line engine)")
+        set(LCD_MADCTL 0xA0 CACHE STRING "MADCTL in row-major mode: orientation and colour order")
+        set(LCD_PIXEL_BITS 12 CACHE STRING "Bits per pixel on the LCD bus: 16 or 12")
     else()
-        message(FATAL_ERROR "PicoPocket LCD target supports pico2 or pimoroni_pico_plus2_rp2350; RP2040 needs a separate display backend")
+        message(FATAL_ERROR "PicoPocket LCD target supports pico, pico2 or pimoroni_pico_plus2_rp2350")
     endif()
-    set(PICO_PLATFORM rp2350-arm-s)
-    set(DVICONFIG dviConfig_PicoDVISock)
-    set(LED_GPIO_PIN -1) # no heartbeat on this handheld
-    set(FRENS_INACTIVE_LED_PIN 22) # user LED is active-low
-    set(SD_SPI spi1)
-    set(SD_SCK 10)
-    set(SD_MOSI 11)
-    set(SD_MISO 12)
-    set(SD_CS 13)
-    set(NES_CLK -1)
-    set(NES_DATA -1)
-    set(NES_LAT -1)
-    set(NES_PIO pio1)
-    set(NES_CLK_1 -1)
-    set(NES_DATA_1 -1)
-    set(NES_LAT_1 -1)
-    set(NES_PIO_1 pio1)
-    set(WII_SDA -1)
-    set(WII_SCL -1)
-    set(WIIPAD_I2C i2c0)
-    set(UART_ENABLED 1) # GPIO0 TX, GPIO1 RX, exposed on expansion connector
-    set(USE_I2S_AUDIO 0)
+    set(DVICONFIG "dviConfig_PicoDVISock" CACHE STRING "Select a default pin configuration from common_dvi_pin_configs.h")
+    set(LED_GPIO_PIN "-1" CACHE STRING "Select the GPIO pin for LED") # no heartbeat on this handheld
+    set(FRENS_INACTIVE_LED_PIN 22 CACHE STRING "Active-low user LED, kept off (-1 = none)")
+    set(SD_SPI "spi1" CACHE STRING "Select the SPI bus for SD card")
+    set(SD_SCK "10" CACHE STRING "Specify de Clock GPIO pin for the SD card")
+    set(SD_MOSI "11" CACHE STRING "Select the Master Out Slave In GPIO pin for the SD card")
+    set(SD_MISO "12" CACHE STRING "Select the Master In Slave Out GPIO pin for the SD card")
+    set(SD_CS "13" CACHE STRING "Specify the Chip Select GPIO pin for the SD card")
+    set(NES_CLK "-1" CACHE STRING "Select the Clock GPIO pin for NES controller")
+    set(NES_DATA "-1" CACHE STRING "Select the Data GPIO pin for NES controller")
+    set(NES_LAT "-1" CACHE STRING "Select the Latch GPIO pin for NES controller")
+    set(NES_PIO "pio1" CACHE STRING "Select the PIO for NES controller")
+    set(NES_CLK_1 "-1" CACHE STRING "Select the Clock GPIO pin for second NES controller")
+    set(NES_DATA_1 "-1" CACHE STRING "Select the Data GPIO pin for second NES controller")
+    set(NES_LAT_1 "-1" CACHE STRING "Select the Latch GPIO pin for second NES controller")
+    set(NES_PIO_1 "pio1" CACHE STRING "Select the PIO for second NES controller")
+    set(WII_SDA "-1" CACHE STRING "Select the SDA GPIO pin for Wii Classic controller")
+    set(WII_SCL "-1" CACHE STRING "Select the SCL GPIO pin for Wii Classic controller")
+    set(WIIPAD_I2C "i2c0" CACHE STRING "Select the I2C bus for Wii Classic controller")
+    set(UART_ENABLED 1 CACHE STRING "Enable UART output") # GPIO0 TX, GPIO1 RX, exposed on expansion connector
+    set(USE_I2S_AUDIO 0 CACHE STRING "Enable I2S audio output")
     # Shared legacy driver still compiles, but is never set up on this board.
-    set(PICO_AUDIO_I2S_DATA_PIN -1)
-    set(PICO_AUDIO_I2S_CLOCK_PIN_BASE -1)
-    set(PICO_AUDIO_I2S_PIO 1)
-    set(PICO_AUDIO_I2S_CLOCK_PINS_SWAPPED 0)
-    set(PICO_AUDIO_I2S_RESET_PIN -1)
-    set(ENABLE_PIO_USB 0)
-    set(PIO_USB_USE_PIO 2)
-    set(PIO_DP_PLUS_PIN -1)
-    set(FRENS_LCD 1)
-    set(LCD_ST7789 1)
-    set(FRENS_LCD_ALLOW_NO_I2S 1) # onboard PWM speaker, or silence when disabled
-    set(LCD_SPI spi0)
-    set(LCD_PIN_SCK 18)
-    set(LCD_PIN_MOSI 19)
-    set(LCD_PIN_MISO -1)
-    set(LCD_PIN_CS 21)
-    set(LCD_PIN_DC 17)
-    set(LCD_PIN_RST 20)
-    set(LCD_PIN_BL 16)
-    set(LCD_PIN_HOLD_HIGH -1)
+    set(PICO_AUDIO_I2S_DATA_PIN -1 CACHE STRING "Select the GPIO pin for I2S data")
+    set(PICO_AUDIO_I2S_CLOCK_PIN_BASE -1 CACHE STRING "Select the GPIO pin for I2S clock")
+    set(PICO_AUDIO_I2S_PIO 1 CACHE STRING "Select the PIO for I2S audio output")
+    set(PICO_AUDIO_I2S_CLOCK_PINS_SWAPPED 0 CACHE STRING "Set to 1 if the I2S clock pins are swapped")
+    set(PICO_AUDIO_I2S_RESET_PIN -1 CACHE STRING "Select the GPIO pin for I2S reset")
+    set(ENABLE_PIO_USB 0 CACHE BOOL "Enable PIO USB support")
+    set(PIO_USB_USE_PIO 2 CACHE BOOL "Select the PIO used for PIO-USB")
+    set(PIO_DP_PLUS_PIN -1 CACHE STRING "PIO USB DP pin.")
+    # ST7789 LCD (drivers/ili9341 with LCD_ST7789, through the drivers/pico_lcd display backend)
+    set(FRENS_LCD 1 CACHE BOOL "SPI LCD instead of HDMI (drivers/pico_lcd)")
+    set(LCD_ST7789 1 CACHE BOOL "The LCD is an ST7789")
+    set(FRENS_LCD_ALLOW_NO_I2S 1 CACHE BOOL "LCD build without an I2S DAC: PWM speaker, or silence") # onboard PWM speaker, or silence when disabled
+    set(LCD_SPI "spi0" CACHE STRING "SPI bus of the LCD")
+    set(LCD_PIN_SCK 18 CACHE STRING "LCD SPI clock")
+    set(LCD_PIN_MOSI 19 CACHE STRING "LCD SPI MOSI")
+    set(LCD_PIN_MISO -1 CACHE STRING "LCD SPI MISO (-1 = none)")
+    set(LCD_PIN_CS 21 CACHE STRING "LCD chip select")
+    set(LCD_PIN_DC 17 CACHE STRING "LCD data/command")
+    set(LCD_PIN_RST 20 CACHE STRING "LCD reset (-1 = none)")
+    set(LCD_PIN_BL 16 CACHE STRING "LCD backlight (-1 = none)")
+    set(LCD_PIN_HOLD_HIGH -1 CACHE STRING "Chip select of another device on the LCD's SPI bus, held high (-1 = none)")
     set(LCD_SPI_MAX_HZ 64000000 CACHE STRING "Highest ST7789 SPI write clock")
     set(LCD_FLIP_X 0 CACHE BOOL "Reverse logical screen columns")
     set(LCD_FLIP_Y 1 CACHE BOOL "Reverse logical screen rows")
     set(LCD_INVERT_COLORS OFF CACHE BOOL "Default of the Invert Colors setting (ON: PicoPocket 2-inch panel)")
-    set(FRENS_GPIO_GAMEPAD 1)
-    set(FRENS_PAD_RIGHT 2)
-    set(FRENS_PAD_LEFT 3)
-    set(FRENS_PAD_UP 4)
-    set(FRENS_PAD_DOWN 5)
-    set(FRENS_PAD_B 6)
-    set(FRENS_PAD_A 7)
-    set(FRENS_PAD_SELECT 8) # Y
-    set(FRENS_PAD_START 9)  # X
-    option(PICOPOCKET_PWM_AUDIO "Enable GP15 speaker output" ON)
+    # Buttons to ground with internal pull-ups (drivers: FRENS_GPIO_GAMEPAD)
+    set(FRENS_GPIO_GAMEPAD 1 CACHE BOOL "Buttons wired to GPIO pins")
+    set(FRENS_PAD_RIGHT 2 CACHE STRING "GPIO of the Right button")
+    set(FRENS_PAD_LEFT 3 CACHE STRING "GPIO of the Left button")
+    set(FRENS_PAD_UP 4 CACHE STRING "GPIO of the Up button")
+    set(FRENS_PAD_DOWN 5 CACHE STRING "GPIO of the Down button")
+    set(FRENS_PAD_B 6 CACHE STRING "GPIO of the B button")
+    set(FRENS_PAD_A 7 CACHE STRING "GPIO of the A button")
+    set(FRENS_PAD_SELECT 8 CACHE STRING "GPIO of the Select button") # Y
+    set(FRENS_PAD_START 9 CACHE STRING "GPIO of the Start button")   # X
+    set(PICOPOCKET_PWM_AUDIO ON CACHE BOOL "Enable GP15 speaker output")
     if (PICOPOCKET_PWM_AUDIO)
-        set(PWM_AUDIO_PIN_L 15)
-        set(PWM_AUDIO_PIN_R -1)
+        set(PWM_AUDIO_PIN_L 15 CACHE STRING "GPIO of the left PWM audio channel, -1 = no PWM audio")
+        set(PWM_AUDIO_PIN_R -1 CACHE STRING "GPIO of the right PWM audio channel")
     endif()
+elseif ( HW_CONFIG EQUAL 21 )
+    # --------------------------------------------------------------------
+    # Waveshare Pico-ResTouch-LCD-2.8 with a Raspberry Pi Pico (RP2040). A 320x240 ST7789 SPI LCD
+    # with MISO (the panel can be read), an XPT2046 touch controller (not used) and a microSD card
+    # slot; no audio. The RP2040 LCD back-end (drivers/pico_lcd/lcd_lines.c) sends the app's lines
+    # to the panel as they come.
+    #   LCD     : SPI1 SCK 10, MOSI 11, MISO 12, CS 9, DC 8, RESET 15, backlight 13.
+    #   Touch   : CS 16, held high; IRQ 17.
+    #   SD card : CS 22. With the board's jumpers on A (SPI) the card is on the LCD's bus, which
+    #             is then handed over for every disk access; on B (SDIO) on SCK 5, MOSI 18,
+    #             MISO 19 through PIO SPI. A is tried first, then B.
+    #   UART    : TX 0, RX 1.
+    # RP2040 only: bld.sh refuses -2 and -r.
+    # --------------------------------------------------------------------
+    set(DVICONFIG "dviConfig_PicoDVISock" CACHE STRING "Select a default pin configuration from common_dvi_pin_configs.h") # not used
+    set(LED_GPIO_PIN "0" CACHE STRING "Select the GPIO pin for LED") # use 0 for onboard LED (PICO/PICO_W)
+    set(SD_SPI "spi1" CACHE STRING "Select the SPI bus for SD card")
+    set(SD_SCK "10" CACHE STRING "Specify de Clock GPIO pin for the SD card")
+    set(SD_MOSI "11" CACHE STRING "Select the Master Out Slave In GPIO pin for the SD card")
+    set(SD_MISO "12" CACHE STRING "Select the Master In Slave Out GPIO pin for the SD card")
+    set(SD_CS "22" CACHE STRING "Specify the Chip Select GPIO pin for the SD card")
+    set(SD_ALT_SCK "5" CACHE STRING "SD card clock when the card is not found on SD_SCK (-1 = none)")
+    set(SD_ALT_MOSI "18" CACHE STRING "SD card MOSI when the card is not found on SD_SCK")
+    set(SD_ALT_MISO "19" CACHE STRING "SD card MISO when the card is not found on SD_SCK")
+    set(SD_ALT_CS "22" CACHE STRING "SD card chip select when the card is not found on SD_SCK")
+    set(NES_CLK "-1" CACHE STRING "Select the Clock GPIO pin for NES controller")
+    set(NES_DATA "-1" CACHE STRING "Select the Data GPIO pin for NES controller")
+    set(NES_LAT "-1" CACHE STRING "Select the Latch GPIO pin for NES controller")
+    set(NES_PIO "pio1" CACHE STRING "Select the PIO for NES controller")
+    set(NES_CLK_1 "-1" CACHE STRING "Select the Clock GPIO pin for second NES controller")
+    set(NES_DATA_1 "-1" CACHE STRING "Select the Data GPIO pin for second NES controller")
+    set(NES_LAT_1 "-1" CACHE STRING "Select the Latch GPIO pin for second NES controller")
+    set(NES_PIO_1 "pio1" CACHE STRING "Select the PIO for second NES controller")
+    set(WII_SDA "-1" CACHE STRING "Select the SDA GPIO pin for Wii Classic controller")
+    set(WII_SCL "-1" CACHE STRING "Select the SCL GPIO pin for Wii Classic controller")
+    set(WIIPAD_I2C "i2c0" CACHE STRING "Select the I2C bus for Wii Classic controller")
+    set(UART_ENABLED 1 CACHE STRING "Enable UART output") # GPIO0 TX, GPIO1 RX
+    set(USE_I2S_AUDIO 0 CACHE STRING "Enable I2S audio output")
+    set(PICO_AUDIO_I2S_DATA_PIN -1 CACHE STRING "Select the GPIO pin for I2S data")
+    set(PICO_AUDIO_I2S_CLOCK_PIN_BASE -1 CACHE STRING "Select the GPIO pin for I2S clock")
+    set(PICO_AUDIO_I2S_PIO 1 CACHE STRING "Select the PIO for I2S audio output")
+    set(PICO_AUDIO_I2S_CLOCK_PINS_SWAPPED 0 CACHE STRING "Set to 1 if the I2S clock pins are swapped")
+    set(PICO_AUDIO_I2S_RESET_PIN -1 CACHE STRING "Select the GPIO pin for I2S reset")
+    set(PIO_USB_USE_PIO 2 CACHE BOOL "Select the PIO used for PIO-USB")
+    set(PIO_DP_PLUS_PIN -1 CACHE STRING "PIO USB DP pin.")
+    # ST7789 LCD (drivers/ili9341 with LCD_ST7789, through the RP2040 line engine of drivers/pico_lcd)
+    set(FRENS_LCD 1 CACHE BOOL "SPI LCD instead of HDMI (drivers/pico_lcd)")
+    set(LCD_ST7789 1 CACHE BOOL "The LCD is an ST7789")
+    set(LCD_ST7789_WAVESHARE 1 CACHE BOOL "Waveshare's init values for the ST7789")
+    set(FRENS_LCD_ALLOW_NO_I2S 1 CACHE BOOL "LCD build without an I2S DAC: PWM speaker, or silence") # no audio on this board
+    set(LCD_SPI "spi1" CACHE STRING "SPI bus of the LCD")
+    set(LCD_PIN_SCK 10 CACHE STRING "LCD SPI clock")
+    set(LCD_PIN_MOSI 11 CACHE STRING "LCD SPI MOSI")
+    set(LCD_PIN_MISO 12 CACHE STRING "LCD SPI MISO (-1 = none)")
+    set(LCD_PIN_CS 9 CACHE STRING "LCD chip select")
+    set(LCD_PIN_DC 8 CACHE STRING "LCD data/command")
+    set(LCD_PIN_RST 15 CACHE STRING "LCD reset (-1 = none)")
+    set(LCD_PIN_BL 13 CACHE STRING "LCD backlight (-1 = none)")
+    set(LCD_PIN_HOLD_HIGH 16 CACHE STRING "Chip select of another device on the LCD's SPI bus, held high (-1 = none)") # touch controller
+    set(LCD_SPI_MAX_HZ 64000000 CACHE STRING "Highest ST7789 SPI write clock")
+    set(LCD_FLIP_X 0 CACHE BOOL "Reverse logical screen columns") # not used in row-major mode
+    set(LCD_FLIP_Y 0 CACHE BOOL "Reverse logical screen rows")    # not used in row-major mode
+    set(LCD_INVERT_COLORS OFF CACHE BOOL "Default of the Invert Colors setting")
+    set(LCD_ROW_MAJOR 1 CACHE BOOL "Address the panel in landscape rows (RP2040 line engine)")
+    set(LCD_MADCTL 0xA0 CACHE STRING "MADCTL in row-major mode: orientation and colour order")
+    set(LCD_PIXEL_BITS 12 CACHE STRING "Bits per pixel on the LCD bus: 16 or 12")
+    # The panel's scan line when a frame starts (phase lock): where the tear seam lies. 25 puts it
+    # outside the picture on this panel (judged on the board; 20 and 30 leave it in a lower corner).
+    set(LCD_LINES_SCAN_TARGET 25 CACHE STRING "ST7789 scan line at the start of a frame")
+elseif ( HW_CONFIG EQUAL 22 )
+    # --------------------------------------------------------------------
+    # Waveshare Pico-Eval-Board with a Raspberry Pi Pico (RP2040). A 3.5" 480x320 ILI9488 LCD on a
+    # 16-bit parallel bus behind a shift-register bridge (two 74HC4094, a 74HC4040 that writes every
+    # 16 clocks): write-only, 16 clocks a pixel. The RP2040 LCD back-end (drivers/pico_lcd/
+    # lcd_lines.c on drivers/ili9488) shows the 320x240 picture in the middle; the bridge needs
+    # 23.6 ms for a 256x240 frame, so the panel shows 30 frames a second while the game runs at 60.
+    #   LCD     : SCK 10, MOSI 11 (clocked by a PIO state machine at 42 MHz, 12 mA), CS 9, DC 8,
+    #             RESET 15, backlight 13.
+    #   Touch   : XPT2046, CS 16 held high; IRQ 17 (not used). MISO 12 is the touch controller's.
+    #   SD card : SDIO slot used in SPI mode: SCK 5, MOSI 18, MISO 19, CS 22 (PIO SPI, as HW_CONFIG 1).
+    #   Audio   : PCM5101A I2S DAC: DIN 3, BCK 27, LRCK 28; the headphone jack.
+    #   UART    : TX 0, RX 1, through the board's CP2102N USB-UART. The Pico's own USB is free for a
+    #             controller.
+    #   Other   : KEY1 2, WS2812B 4, ICM-20948 on I2C 6/7, buzzer 14, light sensor 26 (not used).
+    #             No free GPIOs: no NES/SNES/Wii controller port.
+    # RP2040 only: bld.sh refuses -2 and -r.
+    # --------------------------------------------------------------------
+    set(DVICONFIG "dviConfig_PicoDVISock" CACHE STRING "Select a default pin configuration from common_dvi_pin_configs.h") # not used
+    set(LED_GPIO_PIN "0" CACHE STRING "Select the GPIO pin for LED") # use 0 for onboard LED (PICO/PICO_W)
+    set(SD_SPI "spi0" CACHE STRING "Select the SPI bus for SD card")
+    set(SD_SCK "5" CACHE STRING "Specify de Clock GPIO pin for the SD card")
+    set(SD_MOSI "18" CACHE STRING "Select the Master Out Slave In GPIO pin for the SD card")
+    set(SD_MISO "19" CACHE STRING "Select the Master In Slave Out GPIO pin for the SD card")
+    set(SD_CS "22" CACHE STRING "Specify the Chip Select GPIO pin for the SD card")
+    set(NES_CLK "-1" CACHE STRING "Select the Clock GPIO pin for NES controller")
+    set(NES_DATA "-1" CACHE STRING "Select the Data GPIO pin for NES controller")
+    set(NES_LAT "-1" CACHE STRING "Select the Latch GPIO pin for NES controller")
+    set(NES_PIO "pio1" CACHE STRING "Select the PIO for NES controller")
+    set(NES_CLK_1 "-1" CACHE STRING "Select the Clock GPIO pin for second NES controller")
+    set(NES_DATA_1 "-1" CACHE STRING "Select the Data GPIO pin for second NES controller")
+    set(NES_LAT_1 "-1" CACHE STRING "Select the Latch GPIO pin for second NES controller")
+    set(NES_PIO_1 "pio1" CACHE STRING "Select the PIO for second NES controller")
+    set(WII_SDA "-1" CACHE STRING "Select the SDA GPIO pin for Wii Classic controller")
+    set(WII_SCL "-1" CACHE STRING "Select the SCL GPIO pin for Wii Classic controller")
+    set(WIIPAD_I2C "i2c1" CACHE STRING "Select the I2C bus for Wii Classic controller")
+    set(UART_ENABLED 1 CACHE STRING "Enable UART output") # GPIO0 TX, GPIO1 RX
+    set(USE_I2S_AUDIO "PICO_AUDIO_I2S_DRIVER_PCM5000A" CACHE STRING "Enable I2S audio output")
+    set(PICO_AUDIO_I2S_DATA_PIN 3 CACHE STRING "Select the GPIO pin for I2S data")
+    set(PICO_AUDIO_I2S_CLOCK_PIN_BASE 27 CACHE STRING "Select the GPIO pin for I2S clock")
+    set(PICO_AUDIO_I2S_PIO 1 CACHE STRING "Select the PIO for I2S audio output")
+    set(PICO_AUDIO_I2S_CLOCK_PINS_SWAPPED 0 CACHE STRING "Set to 1 if the I2S clock pins are swapped")
+    set(PICO_AUDIO_I2S_RESET_PIN -1 CACHE STRING "Select the GPIO pin for I2S reset")
+    set(PIO_USB_USE_PIO 2 CACHE BOOL "Select the PIO used for PIO-USB")
+    set(PIO_DP_PLUS_PIN -1 CACHE STRING "PIO USB DP pin.")
+    # ILI9488 behind the bridge (drivers/ili9488, through the RP2040 line engine of drivers/pico_lcd)
+    set(FRENS_LCD 1 CACHE BOOL "SPI LCD instead of HDMI (drivers/pico_lcd)")
+    set(LCD_ST7789 0 CACHE BOOL "The LCD is an ST7789")
+    set(LCD_ILI9488_SR 1 CACHE BOOL "The LCD is the Pico-Eval-Board's ILI9488 behind a shift-register bridge")
+    set(LCD_ST7789_WAVESHARE 0 CACHE BOOL "Waveshare's init values for the ST7789")
+    set(FRENS_LCD_ALLOW_NO_I2S 0 CACHE BOOL "LCD build without an I2S DAC: PWM speaker, or silence")
+    set(LCD_SPI "spi1" CACHE STRING "SPI bus of the LCD") # not used: the PIO drives the bridge
+    set(LCD_PIN_SCK 10 CACHE STRING "LCD SPI clock")
+    set(LCD_PIN_MOSI 11 CACHE STRING "LCD SPI MOSI")
+    set(LCD_PIN_MISO -1 CACHE STRING "LCD SPI MISO (-1 = none)")
+    set(LCD_PIN_CS 9 CACHE STRING "LCD chip select")
+    set(LCD_PIN_DC 8 CACHE STRING "LCD data/command")
+    set(LCD_PIN_RST 15 CACHE STRING "LCD reset (-1 = none)")
+    set(LCD_PIN_BL 13 CACHE STRING "LCD backlight (-1 = none)")
+    set(LCD_PIN_HOLD_HIGH 16 CACHE STRING "Chip select of another device on the LCD's SPI bus, held high (-1 = none)") # touch controller
+    # The bridge's bit clock: at 252 MHz 3 + 3 cycles (each half at least 11.5 ns; 8 ns fails)
+    set(LCD_SPI_MAX_HZ 42000000 CACHE STRING "Highest LCD bit clock")
+    set(LCD_ROW_MAJOR 1 CACHE BOOL "Address the panel in landscape rows (RP2040 line engine)")
+    set(LCD_MADCTL 0x28 CACHE STRING "MADCTL in row-major mode: orientation and colour order") # Waveshare's landscape
+    set(LCD_PIXEL_BITS 16 CACHE STRING "Bits per pixel on the LCD bus: 16 or 12")
 endif ( )
 if ( NOT DEFINED FLASH_RESERVED_TOP )
     set(FLASH_RESERVED_TOP 0 CACHE STRING "Bytes at the end of flash that ROMs must not overwrite")
@@ -1029,9 +1174,6 @@ if ( NOT DEFINED FRENS_LCD )
 endif()
 if ( NOT DEFINED FRENS_USB_CDC_STDIO )
     set(FRENS_USB_CDC_STDIO 0 CACHE BOOL "stdio over USB CDC on the native USB port")
-endif()
-if ( FRENS_LCD AND NOT PICO_PLATFORM MATCHES "rp2350" )
-    message(FATAL_ERROR "FRENS_LCD needs an RP2350 (use -2)")
 endif()
 # --------------------------------------------------------------------
 message("Hardware configuration: ${HW_CONFIG}")

@@ -13,6 +13,12 @@
 // ST7789 (LCD_ST7789, HW_CONFIG 20): the same code drives an ST7789 panel of the same
 // geometry, with its own init sequence, RGB order and colour inversion (ili9341_set_invert),
 // and without MISO, so without the read-back and the frame-rate calibration.
+//
+// RP2040 line engine (drivers/pico_lcd/lcd_lines.c, HW_CONFIG 21), compile-time options:
+// LCD_ROW_MAJOR 1 addresses the panel in landscape rows instead of pages (MADCTL LCD_MADCTL,
+// MV=1; ili9341_begin_window() then takes rows for pages and columns 0..319), LCD_PIXEL_BITS 12
+// sends 12-bit RGB444 pixel frames, LCD_ST7789_WAVESHARE selects Waveshare's init values. An
+// ST7789 with MISO is identified and its scan line read and measured, but not calibrated.
 #ifndef ILI9341_H
 #define ILI9341_H
 
@@ -94,12 +100,31 @@ void ili9341_fill(uint16_t color565);
 // Measure the panel's refresh (lines, line time) again; returns false without read-back.
 bool ili9341_measure(void);
 
+// ST7789 with MISO: the panel's refresh steered by its front porch, so it can follow a frame
+// clock outside the panel (lcd_lines.c, the RP2040 line engine). ili9341_porch_lock_init(),
+// once after ili9341_init(): sets the front porch whose frame is closest to frame_ns and
+// checks that the panel follows it. ili9341_set_front_porch() then lengthens (more) or
+// shortens (less) the coming frames by a line per step, within fpa_mid +- range.
+typedef struct
+{
+    bool ok;            // the panel follows its front porch
+    uint8_t fpa_mid;    // the front porch closest to frame_ns
+    uint8_t range;      // steps either side of it that are allowed
+    uint16_t lines_mid; // lines of a frame with fpa_mid
+} ili9341_porch_lock_t;
+bool ili9341_porch_lock_init(uint32_t frame_ns, ili9341_porch_lock_t *pl);
+void ili9341_set_front_porch(uint8_t fpa); // RAM, bus in command mode
+
 // ---- used by the scan engine ----
 // Start a window write: CASET/PASET/RAMWR with CS left low and the bus switched to 16-bit
 // frames. page0..page1 are panel pages (0..319), col0..col1 panel columns (0..239).
 void ili9341_begin_window(uint16_t page0, uint16_t page1, uint16_t col0, uint16_t col1);
 // End a window write: wait for the bus to drain, CS high, bus back to 8-bit.
 void ili9341_end_window(void);
+// Set the bus up for the panel again after another driver used it (an SD card on the same SPI
+// bus): 8-bit frames at the write clock, no DMA requests, receive FIFO emptied. CS stays high.
+// Runs from RAM.
+void ili9341_bus_restore(void);
 // The SPI data register and DREQ, for the DMA.
 volatile void *ili9341_tx_fifo(void);
 uint ili9341_tx_dreq(void);

@@ -38,7 +38,7 @@
 #pragma once
 #include <stdbool.h>
 #include "frens_display.h"
-#if FRENS_LCD
+#if FRENS_LCD_FB
 #include "lcd_video_ext.h"
 #endif
 
@@ -46,7 +46,7 @@
 extern "C" {
 #endif
 
-#if FRENS_LCD
+#if FRENS_LCD_FB // the RP2350 LCD; the RP2040 LCD sends lines as they come, as PicoDVI does
 void display_sync_begin(int x, int y, int w, int h);
 void display_sync_end(void);
 void display_present(void);

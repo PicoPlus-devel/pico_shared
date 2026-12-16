@@ -30,7 +30,7 @@ struct settings
     unsigned short bgcolor;
     // int reserved[3];
     char currentDir[FF_MAX_LFN];
-    int8_t fruitjamVolumeLevel; // Volume level for Fruit Jam internal speaker in db
+    int8_t volumeLevel; // Volume setting in dB steps, FRENS_VOLUME_MIN..FRENS_VOLUME_MAX: the TLV320 DAC (Fruit Jam) or the PWM output (16 = its original level)
     uint8_t scanlineType;
     // The display options of an LCD (FRENS_LCD builds; other builds keep them as the file has
     // them). This byte used to be the padding in front of flags, which the code always left at 0,

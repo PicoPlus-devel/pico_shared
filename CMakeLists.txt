@@ -20,6 +20,7 @@ vumeter.cpp
 soundrecorder.cpp
 samplesound.c
 wavplayer.cpp
+volumetune.cpp
 pwm_audio.c
 # Real-time clock. Compiles to nothing unless BoardConfigs.cmake sets ENABLE_RTC.
 rtc.c
@@ -99,6 +100,33 @@ if (FRENS_LCD)
      LCD_SPI_MAX_HZ=${LCD_SPI_MAX_HZ}
     )
 endif()
+if (FRENS_LCD AND NOT PICO_PLATFORM MATCHES "rp2350")
+    # RP2040: the line engine (FRENS_LCD_LINES, drivers/pico_lcd/lcd_lines.c). The SD card may be
+    # on the LCD's SPI bus, so the SD driver asks for the bus at every disk access.
+    target_compile_definitions(pico_shared INTERFACE
+     PICO_FATFS_BUS_HOOKS=1
+     LCD_ROW_MAJOR=$<BOOL:${LCD_ROW_MAJOR}>
+     LCD_MADCTL=${LCD_MADCTL}
+     LCD_PIXEL_BITS=${LCD_PIXEL_BITS}
+     LCD_ST7789_WAVESHARE=$<BOOL:${LCD_ST7789_WAVESHARE}>
+    )
+    if (LCD_ILI9488_SR)
+        # The Pico-Eval-Board's ILI9488 behind a shift-register bridge (drivers/ili9488)
+        target_compile_definitions(pico_shared INTERFACE LCD_ILI9488_SR=1 LCD_FLIP_X=0 LCD_FLIP_Y=0)
+    endif()
+    if (DEFINED LCD_LINES_SCAN_TARGET)
+        target_compile_definitions(pico_shared INTERFACE LCD_LINES_SCAN_TARGET=${LCD_LINES_SCAN_TARGET})
+    endif()
+endif()
+if (DEFINED SD_ALT_SCK AND NOT SD_ALT_SCK EQUAL -1)
+    # A second set of SD card pins, tried when the card is not found on the first (HW_CONFIG 21)
+    target_compile_definitions(pico_shared INTERFACE
+     SDCARD_ALT_PIN_SCK=${SD_ALT_SCK}
+     SDCARD_ALT_PIN_MOSI=${SD_ALT_MOSI}
+     SDCARD_ALT_PIN_MISO=${SD_ALT_MISO}
+     SDCARD_ALT_PIN_CS=${SD_ALT_CS}
+    )
+endif()
 if (LCD_ST7789)
     option(LCD_INVERT_COLORS "Default of the Invert Colors setting (/lcd.txt)" OFF)
     target_compile_definitions(pico_shared INTERFACE
@@ -129,11 +157,15 @@ if (FRENS_USB_CDC_STDIO)
      PICO_STDIO_USB_ENABLE_RESET_VIA_VENDOR_INTERFACE=0
      PICO_STDIO_USB_ENABLE_RESET_VIA_BAUD_RATE=0
      PICO_STDIO_USB_STDOUT_TIMEOUT_US=10000
-     # The interrupt tud_task() runs in: SPARE_IRQ_5, the one the SDK would pick itself. Named
-     # here so i2c_xfer_guard.h can hold it off during I2C transfers (drive mode's SD reads run in
-     # it and outlast the transfers' timeouts).
-     PICO_STDIO_USB_LOW_PRIORITY_IRQ=51
     )
+    # The interrupt tud_task() runs in: SPARE_IRQ_5, the one the SDK would pick itself (51 on the
+    # RP2350, 31 on the RP2040). Named here so i2c_xfer_guard.h can hold it off during I2C
+    # transfers (drive mode's SD reads run in it and outlast the transfers' timeouts).
+    if (PICO_PLATFORM MATCHES "rp2350")
+        target_compile_definitions(pico_shared INTERFACE PICO_STDIO_USB_LOW_PRIORITY_IRQ=51)
+    else()
+        target_compile_definitions(pico_shared INTERFACE PICO_STDIO_USB_LOW_PRIORITY_IRQ=31)
+    endif()
     # Bring-up: -DFRENS_USB_CDC_WAIT_MS=3000 waits up to 3 s at boot for a terminal, so the boot
     # messages are not lost before the PC has opened the port.
     if (DEFINED FRENS_USB_CDC_WAIT_MS)

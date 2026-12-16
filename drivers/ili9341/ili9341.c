@@ -18,6 +18,7 @@
 
 // ILI9341 commands
 #define CMD_SWRESET 0x01
+#define CMD_RDDID 0x04 // ST7789: the 24-bit display ID, after a dummy bit
 #define CMD_RDDPM 0x0A
 #define CMD_RDCOLMOD 0x0C
 #define CMD_SLPOUT 0x11
@@ -32,6 +33,11 @@
 #define CMD_VSCRSADD 0x37
 #define CMD_PIXFMT 0x3A
 #define CMD_GETSCAN 0x45
+#define CMD_PORCTRL 0xB2 // ST7789: back porch, front porch, ...
+// ST7789 porches (Waveshare's values). The front porch also steers the refresh, see
+// ili9341_porch_lock_init().
+#define ST7789_BPA 0x0C
+#define ST7789_FPA 0x0C
 #define CMD_FRMCTR1 0xB1
 #define CMD_PRCTR 0xB5
 #define CMD_DFUNCTR 0xB6
@@ -39,6 +45,24 @@
 
 #define MADCTL_MX 0x40
 #define MADCTL_BGR 0x08
+
+// Bits per pixel on the bus: 16 (RGB565) or 12 (RGB444, ST7789 only; the RP2040 line engine,
+// drivers/pico_lcd/lcd_lines.c, sends PicoDVI's RGB444 lines as they are).
+#ifndef LCD_PIXEL_BITS
+#define LCD_PIXEL_BITS 16
+#endif
+#if LCD_PIXEL_BITS == 12
+#define LCD_PIXFMT 0x53
+#else
+#define LCD_PIXFMT 0x55
+#endif
+// LCD_ROW_MAJOR 1: the panel is addressed in landscape rows (MADCTL MV=1, the value LCD_MADCTL
+// from BoardConfigs.cmake): x is the column address (CASET, 0..319), y the row address
+// (RASET, 0..239). For the line engine, which gets its frame row by row. 0: page by page, as
+// the scan engine needs (see ili9341.h).
+#ifndef LCD_ROW_MAJOR
+#define LCD_ROW_MAJOR 0
+#endif
 
 // default porches (B5): VFP, VBP, HFP, HBP
 #define PORCH_VFP 2
@@ -168,6 +192,20 @@ int __not_in_flash_func(ili9341_get_scanline)(uint32_t *t_us)
     return (int)v;
 }
 
+#if LCD_ST7789
+// Bus in command mode (outside a window). The other porch bytes stay as the init sequence set them.
+void __not_in_flash_func(ili9341_set_front_porch)(uint8_t fpa)
+{
+    uint8_t b[5];
+    b[0] = ST7789_BPA;
+    b[1] = fpa;
+    b[2] = 0x00;
+    b[3] = 0x33;
+    b[4] = 0x33;
+    ili9341_command(CMD_PORCTRL, b, 5);
+}
+#endif
+
 void __not_in_flash_func(ili9341_begin_window)(uint16_t page0, uint16_t page1, uint16_t col0, uint16_t col1)
 {
     const uint8_t ca[4] = {(uint8_t)(col0 >> 8), (uint8_t)col0, (uint8_t)(col1 >> 8), (uint8_t)col1};
@@ -193,6 +231,14 @@ void __not_in_flash_func(ili9341_end_window)(void)
     bus_wait_idle();
     hw->dmacr = 0;
     cs_high();
+    bus_set(cr0_w8, cpsr_w);
+    bus_drain_rx();
+}
+
+void __not_in_flash_func(ili9341_bus_restore)(void)
+{
+    bus_wait_idle();
+    hw->dmacr = 0;
     bus_set(cr0_w8, cpsr_w);
     bus_drain_rx();
 }
@@ -245,7 +291,7 @@ static void setup_clocks(void)
     uint32_t scr;
     info.write_hz = make_divisor(clk, cfg.write_hz, &cpsr_w, &scr);
     cr0_w8 = make_cr0(8, scr, cfg.spi_mode);
-    cr0_w16 = make_cr0(16, scr, cfg.spi_mode);
+    cr0_w16 = make_cr0(LCD_PIXEL_BITS, scr, cfg.spi_mode); // pixel frames
     info.read_hz = make_divisor(clk, cfg.read_hz, &cpsr_r, &scr);
     cr0_r8 = make_cr0(8, scr, cfg.spi_mode);
     make_divisor(clk, cfg.write_hz < 16000000 ? cfg.write_hz : 16000000, &cpsr_slow, &scr);
@@ -256,7 +302,26 @@ static void setup_clocks(void)
 // The vendor power block and gamma are the ones Adafruit uses for this panel.
 // Not const: kept in RAM, as ili9341_recover_step() runs it on core1 too.
 static uint8_t init_seq[] = {
-#if LCD_ST7789
+#if LCD_ST7789 && LCD_ST7789_WAVESHARE
+    // Waveshare Pico-ResTouch-LCD-2.8 (HW_CONFIG 21): Waveshare's own values for this panel
+    // (porches, gate and supply voltages, gamma, colour enhancement), as in their demo code.
+    // Orientation and colour inversion are sent by ili9341_init() after this sequence.
+    CMD_SLPOUT, 0x80,
+    CMD_PIXFMT, 1, LCD_PIXFMT,
+    CMD_PORCTRL, 5, ST7789_BPA, ST7789_FPA, 0x00, 0x33, 0x33, // porch control
+    0xB7, 1, 0x35,                         // gate control
+    0xBB, 1, 0x28,                         // VCOM
+    0xC0, 1, 0x3C,                         // LCM control
+    0xC2, 1, 0x01,                         // VDV and VRH command enable
+    0xC3, 1, 0x0B,                         // VRH
+    0xC4, 1, 0x20,                         // VDV
+    0xC6, 1, 0x0F,                         // frame rate control: about 60 Hz
+    0xD0, 2, 0xA4, 0xA1,                   // power control 1
+    0xE0, 14, 0xD0, 0x01, 0x08, 0x0F, 0x11, 0x2A, 0x36, 0x55, 0x44, 0x3A, 0x0B, 0x06, 0x11, 0x20,
+    0xE1, 14, 0xD0, 0x02, 0x07, 0x0A, 0x0B, 0x18, 0x34, 0x43, 0x4A, 0x2B, 0x1B, 0x1C, 0x22, 0x1F,
+    0x55, 1, 0xB0,                         // colour enhancement on
+    0x13, 0,                               // NORON
+#elif LCD_ST7789
     // This panel is also addressed as portrait RAM (MV=0); the existing LCD
     // scan engine transposes the framebuffer while feeding the DMA in pages.
     // Colour inversion (INVON/INVOFF) is a setting: ili9341_init() sends it after this sequence.
@@ -374,8 +439,13 @@ int32_t __not_in_flash_func(ili9341_recover_step)(int step)
     {
         bus_set(cr0_slow8, cpsr_slow);
 #if LCD_ST7789
-        // ST7789: orientation and inversion; no timing was calibrated (no read-back)
+        // ST7789: orientation and inversion. The init sequence set the porches back to their
+        // start values: a phase lock (lcd_lines.c) sets its front porch again.
+#if LCD_ROW_MAJOR
+        const uint8_t madctl = LCD_MADCTL;
+#else
         const uint8_t madctl = cfg.flip_y ? MADCTL_MX : 0;
+#endif
         ili9341_command(CMD_MADCTL, &madctl, 1);
         ili9341_command(invert ? CMD_INVON : CMD_INVOFF, NULL, 0);
 #else
@@ -397,7 +467,11 @@ int32_t __not_in_flash_func(ili9341_recover_step)(int step)
 
 void ili9341_fill(uint16_t color)
 {
+#if LCD_ROW_MAJOR
+    ili9341_begin_window(0, ILI9341_HEIGHT - 1, 0, ILI9341_WIDTH - 1); // rows 0..239, columns 0..319
+#else
     ili9341_begin_window(0, ILI9341_WIDTH - 1, 0, ILI9341_HEIGHT - 1);
+#endif
     hw->dmacr = 0;
     for (uint32_t i = 0; i < ILI9341_WIDTH * ILI9341_HEIGHT; i++)
     {
@@ -495,14 +569,21 @@ static int find_scan_shift(void)
     return best;
 }
 
+static uint32_t measured_frame_ns; // ili9341_measure(): the frame time
+
 bool ili9341_measure(void)
 {
     if (info.scan_shift < 0)
         return false;
     const uint16_t keep_lines = info.lines;
     info.lines = 0; // accept any value up to 1023 while measuring
+    // Reads come a few us apart, well inside a line, so each one is the last or one more. A read
+    // that does not follow on is a misread (the panel now and then answers 0 or 1 mid-frame) and
+    // counts for nothing: neither as the highest line nor as the start of a frame. A frame start
+    // (a high line, then a low one) counts once the read after it follows on from the low one.
     int prev = -1, maxv = 0, wraps = 0;
-    uint32_t prev_t = 0, first_wrap = 0, last_wrap = 0;
+    bool wrap_pending = false;
+    uint32_t prev_t = 0, wrap_t = 0, first_wrap = 0, last_wrap = 0;
     const uint32_t t0 = time_us_32();
     while (time_us_32() - t0 < 160000)
     {
@@ -510,16 +591,29 @@ bool ili9341_measure(void)
         const int v = ili9341_get_scanline(&t);
         if (v < 0)
             continue;
-        if (v > maxv)
-            maxv = v;
-        if (prev >= 0 && v + 100 < prev)
+        if (prev >= 0)
         {
-            // line 0 began between the two reads
-            const uint32_t tw = prev_t + (t - prev_t) / 2;
-            if (!wraps)
-                first_wrap = tw;
-            last_wrap = tw;
-            wraps++;
+            const int d = v - prev;
+            if (d >= 0 && d <= 2)
+            {
+                if (v > maxv)
+                    maxv = v;
+                if (wrap_pending)
+                {
+                    if (!wraps)
+                        first_wrap = wrap_t;
+                    last_wrap = wrap_t;
+                    wraps++;
+                }
+                wrap_pending = false;
+            }
+            else if (v < 8 && prev > 200)
+            {
+                wrap_pending = true; // line 0 began between the two reads
+                wrap_t = prev_t + (t - prev_t) / 2;
+            }
+            else
+                wrap_pending = false;
         }
         prev = v;
         prev_t = t;
@@ -530,11 +624,85 @@ bool ili9341_measure(void)
         return false;
     }
     const uint64_t frame_ns = (uint64_t)(last_wrap - first_wrap) * 1000u / (uint32_t)(wraps - 1);
+    measured_frame_ns = (uint32_t)frame_ns;
     info.lines = (uint16_t)(maxv + 1);
     info.line_ns = (uint32_t)(frame_ns / info.lines);
     info.frame_mhz = (uint32_t)(1000000000000ull / frame_ns);
     return true;
 }
+
+#if LCD_ST7789
+static void log_rate(const char *what)
+{
+    ILI9341_LOG("ST7789: %s: %u lines of %lu ns, %lu.%03lu Hz\n", what, info.lines, (unsigned long)info.line_ns,
+                (unsigned long)(info.frame_mhz / 1000), (unsigned long)(info.frame_mhz % 1000));
+}
+
+// For the probe when no console is attached: the frame time at ST7789_FPA and at
+// ST7789_FPA + LOCK_TEST_STEPS (ns), one porch step (ns), the front porch chosen (0: no lock).
+volatile int32_t ili9341_lock_diag[4];
+
+#define LOCK_TEST_STEPS 4
+
+// The frame time with front porch fpa, ns; 0 when the measurement fails three times.
+static uint32_t frame_ns_at(int fpa)
+{
+    ili9341_set_front_porch((uint8_t)fpa);
+    sleep_ms(40); // a frame with the new porch
+    for (int tries = 0; tries < 3; tries++)
+        if (ili9341_measure())
+            return measured_frame_ns;
+    return 0;
+}
+
+bool ili9341_porch_lock_init(uint32_t frame_ns, ili9341_porch_lock_t *pl)
+{
+    pl->ok = false;
+    ili9341_lock_diag[3] = 0;
+    if (info.scan_shift < 0 || !info.line_ns)
+        return false;
+    // The scan line count does not include every porch line (it stops below the porch), so the
+    // porch is judged by the frame time: a few steps more must give a longer frame, by about a
+    // line each. The step is the panel's own line time.
+    const uint32_t p0 = frame_ns_at(ST7789_FPA);
+    const uint32_t p1 = frame_ns_at(ST7789_FPA + LOCK_TEST_STEPS);
+    const int32_t step = p0 && p1 ? ((int32_t)p1 - (int32_t)p0) / LOCK_TEST_STEPS : 0;
+    ili9341_lock_diag[0] = (int32_t)p0;
+    ili9341_lock_diag[1] = (int32_t)p1;
+    ili9341_lock_diag[2] = step;
+    if (step < (int32_t)info.line_ns / 2 || step > (int32_t)info.line_ns * 2)
+    {
+        ILI9341_LOG("ST7789: no phase lock: front porch steps of %ld ns (frames %lu, %lu ns)\n", (long)step,
+                    (unsigned long)p0, (unsigned long)p1);
+        frame_ns_at(ST7789_FPA);
+        return false;
+    }
+    // the porch whose frame is closest to frame_ns
+    const int32_t diff = (int32_t)frame_ns - (int32_t)p0;
+    const int fpa = ST7789_FPA + (int)((diff + (diff >= 0 ? step / 2 : -step / 2)) / step);
+    if (fpa < 4 || fpa > 120)
+    {
+        ILI9341_LOG("ST7789: no phase lock: front porch %d out of range\n", fpa);
+        frame_ns_at(ST7789_FPA);
+        return false;
+    }
+    if (!frame_ns_at(fpa))
+    {
+        ILI9341_LOG("ST7789: no phase lock: no frame measured with front porch %d\n", fpa);
+        frame_ns_at(ST7789_FPA);
+        return false;
+    }
+    log_rate("front porch for the lock");
+    pl->fpa_mid = (uint8_t)fpa;
+    pl->lines_mid = info.lines; // scan line values a frame
+    pl->range = (uint8_t)(fpa - 1 < 6 ? fpa - 1 : 6);
+    // scan line reads up to the longest frame the lock may set are valid
+    info.lines = (uint16_t)(info.lines + pl->range);
+    ili9341_lock_diag[3] = fpa;
+    pl->ok = true;
+    return true;
+}
+#endif
 
 static void set_timing(uint8_t diva, uint8_t rtna, uint8_t vfp, uint8_t vbp)
 {
@@ -690,7 +858,11 @@ bool ili9341_init(const ili9341_config_t *config, uint32_t target_mhz)
     run_init_seq();
 #if LCD_ST7789
     ili9341_command(invert ? CMD_INVON : CMD_INVOFF, NULL, 0);
+#if LCD_ROW_MAJOR
+    const uint8_t madctl = LCD_MADCTL;
+#else
     const uint8_t madctl = cfg.flip_y ? MADCTL_MX : 0;
+#endif
 #else
     const uint8_t madctl = MADCTL_BGR | (cfg.flip_y ? MADCTL_MX : 0);
 #endif
@@ -715,6 +887,26 @@ bool ili9341_init(const ili9341_config_t *config, uint32_t target_mhz)
 
     if (cfg.pin_miso < 0)
         return true;
+#if LCD_ST7789 && defined(LCD_PIN_MISO) && LCD_PIN_MISO >= 0
+    // ST7789 with MISO (HW_CONFIG 21): the identification and the scan line can be read, but
+    // the frame-rate calibration below uses ILI9341 registers, so the rate is only measured.
+    ili9341_read(CMD_RDDPM, &info.rddpm, 1);
+    ili9341_read(CMD_RDCOLMOD, &info.rdcolmod, 1);
+    ili9341_read(CMD_RDDID, info.id4, 4);
+    ILI9341_LOG("ST7789: RDDPM %02x (expect 9c), RDCOLMOD %02x, RDDID %02x %02x %02x %02x "
+                "(expect 858552 at some bit offset)\n",
+                info.rddpm, info.rdcolmod, info.id4[0], info.id4[1], info.id4[2], info.id4[3]);
+    info.scan_shift = (int8_t)find_scan_shift();
+    if (info.scan_shift < 0)
+    {
+        ILI9341_LOG("ST7789: no scan line read-back\n");
+        return true;
+    }
+    (void)target_mhz;
+    if (ili9341_measure())
+        log_rate("measured");
+    return true;
+#else
     ili9341_read(CMD_RDDPM, &info.rddpm, 1);
     ili9341_read(CMD_RDCOLMOD, &info.rdcolmod, 1);
     ili9341_read(CMD_RDID4, info.id4, 4);
@@ -732,6 +924,7 @@ bool ili9341_init(const ili9341_config_t *config, uint32_t target_mhz)
     else if (ili9341_measure())
         log_timing("measured");
     return true;
+#endif
 }
 
 #if LCD_ST7789

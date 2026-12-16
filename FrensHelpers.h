@@ -14,16 +14,27 @@
 #include "tf_card.h"
 #include "crc32.h"
 #include "FlashParams.h"
-#if !HSTX
+#if FRENS_VIDEO_PICODVI
 #include "dvi/dvi.h"
 #include "dvi_configs.h"
 #include "util/exclusive_proc.h"
+#elif FRENS_LCD_LINES
+#include "lcd_lines.h" // drivers/pico_lcd: the RP2040 LCD back-end
 #else
 #include "hstx.h"
 // #include "mcp4822.h"     // SPI Audio using MCP4822 DAC. Works but not used
 #endif
 
 #include "external_audio.h"
+#include "pwm_audio.h"
+
+// The Volume setting (settings.volumeLevel, MOPT_VOLUME_CONTROL): on boards with a TLV320 DAC
+// (Fruit Jam, Feather TLV320) its digital gain, on boards with PWM audio the gain of that
+// output. PWM gets its samples through the HSTX/LCD audio path only, so not on PicoDVI builds.
+#define FRENS_VOLUME_CONTROL ((USE_I2S_AUDIO == PICO_AUDIO_I2S_DRIVER_TLV320) || (PWM_AUDIO_IS_ENABLED && (HSTX || FRENS_LCD_LINES)))
+#define FRENS_VOLUME_MIN -63     // dB; the PWM output is silent here
+#define FRENS_VOLUME_MAX 23      // dB
+#define FRENS_VOLUME_DEFAULT 16  // dB; for PWM the output's original level
 
 #ifndef PSRAM_CS_PIN
 #define PSRAM_CS_PIN 0 // 0 is no PSRAM
@@ -115,7 +126,7 @@ extern int maxRomSize;
 extern int maxOversizeRomSize;
 extern char ErrorMessage[];
 extern bool scaleMode8_7_;
-#if !HSTX
+#if FRENS_VIDEO_PICODVI
 extern std::unique_ptr<dvi::DVI> dvi_;
 #endif
 extern char __flash_binary_start;  // defined in linker script
@@ -270,8 +281,7 @@ namespace Frens
     uint GetAvailableMemory();
     void dumpHeapStats(const char *tag);
     // Claims all heap RAM once so malloc never needs sbrk again (see FrensHelpers.cpp).
-    // initAll() does it on boards without PSRAM; an emulator that keeps its own blocks
-    // in SRAM next to PSRAM can call it after initAll().
+    // initAll() does it on every board, so an emulator does not need to call it.
     void claimHeap();
     int GetUnUsedDMAChan(int startChannel);
     char *get_tag_text(const char *xml, const char *tag, char *buffer, size_t bufsize);
@@ -288,9 +298,10 @@ namespace Frens
     void flashEraseSafe(uint32_t flashOffset, size_t count);
     void flashProgramSafe(uint32_t flashOffset, const uint8_t *data, size_t count);
     // A progress screen for a write into flash before the game starts: the rom
-    // in flashrom(), an arcade port's ROM set in its flash cache. HSTX only:
-    // its scan-out runs from SRAM and keeps the picture through every erase
-    // and program. Elsewhere these do nothing.
+    // in flashrom(), an arcade port's ROM set in its flash cache. HSTX and the
+    // RP2040 LCD only: their scan-out (HSTX) or line engine (LCD) runs from
+    // SRAM and the picture stays through every erase and program. Elsewhere
+    // these do nothing.
     // Begin starts the video when initAll() has not done that yet, clears the
     // screen and shows title, name, "Do not power off." and the bar at 0%.
     // Update takes the bytes written so far and the total. End shows 100% and
@@ -299,7 +310,7 @@ namespace Frens
     // so nothing is left around the game picture.
     // Call them between flashEraseSafe()/flashProgramSafe() calls, never from
     // inside one.
-#if HSTX
+#if HSTX || FRENS_LCD_LINES
     void flashProgressBegin(const char *title, const char *name);
     void flashProgressUpdate(uint32_t done, uint32_t total);
     void flashProgressEnd(bool ok);
@@ -317,6 +328,9 @@ namespace Frens
 
      void pollHeadPhoneJack();
      bool isHeadPhoneJackConnected();
+     // Sets the volume of the DAC and of the PWM output, whichever the board has
+     // (FRENS_VOLUME_CONTROL). level is clamped to FRENS_VOLUME_MIN..FRENS_VOLUME_MAX.
+     void setVolume(int level);
 
     // pico_emuLoader bootloader<->emulator handshake (see FrensHelpers.cpp).
     // Built on watchdog scratch registers, which survive watchdog_reboot but
