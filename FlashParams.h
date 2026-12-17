@@ -19,6 +19,8 @@
 
 
 
+struct settings; // settings.h
+
 namespace Frens {
     
     
@@ -48,4 +50,10 @@ namespace Frens {
     uint32_t getMaxFreqKHz() ;
     vreg_voltage getMinVoltage() ;
     vreg_voltage getMaxVoltage() ;
+    // True when settings s run the board at the max clock: Overclock on, FM sound
+    // (SMS), or a 720p HDMI resolution (HDMI_720P_SYS_KHZ).
+    bool settingsNeedMaxClock(const struct settings &s);
+    // True when the HDMI resolution setting can be offered: an HDMI board whose
+    // driver and max clock allow 720p.
+    bool hdmiResolutionOffered();
 } // namespace Frens

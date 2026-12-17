@@ -55,6 +55,8 @@ enum MenuSettingsIndex {
     MOPT_LCD_INVERT,      // ST7789 LCD only: invert the colors (/lcd.txt). Always shown, under Screen Mode, see menu.cpp.
                           // Only in these builds, so MOPT_COUNT and the tables sized by it stay as they are elsewhere.
 #endif
+    MOPT_RESOLUTION,      // HDMI output 480p, 720p or 720p Stretch (Frens::hdmiResolutionOffered()). Reboots to apply.
+                          // Listed under Display Mode, see menu.cpp
     MOPT_COUNT
 };
 // Short description (max 40 chars) for each option. Use designated initializers
@@ -105,6 +107,7 @@ const char* const g_settings_descriptions[MOPT_COUNT] = {
 #if LCD_ST7789
     [MOPT_LCD_INVERT]                = "On when the colors look like a negative",
 #endif
+    [MOPT_RESOLUTION]                = "HDMI resolution (reboots to apply)",
 };
 
 extern const int8_t *g_settings_visibility; // Visibility configuration for options menu

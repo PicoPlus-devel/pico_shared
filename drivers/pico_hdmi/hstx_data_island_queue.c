@@ -34,8 +34,9 @@ static hstx_data_island_t silence_packet;
 // (32000/60 -> 533, i.e. 31980 samples/s), a -20 sample/s deficit
 // against the ACR-derived sink clock that drained the sink's audio FIFO
 // roughly every 6 s — an audible dropout while the receiver re-locked.
-// Line rate follows from the 25.2 MHz pixel clock both video modes use.
-#define DI_LINE_RATE_HZ (25200000u / MODE_H_TOTAL_PIXELS)
+// The line rate is set by video_output_set_resolution(): 31500 Hz at 480p
+// (25.2 MHz / 800), 45000 Hz at 720p (73.8 MHz / 1640). Both exact.
+static uint32_t di_line_rate_hz = 25200000u / MODE_H_TOTAL_PIXELS;
 static uint32_t audio_sample_accum = 0;      // unit: samples x line-rate
 static uint32_t audio_samples_per_sec = 48000;
 extern void * frens_f_malloc(size_t size);
@@ -63,6 +64,12 @@ void hstx_di_queue_init(void)
     audio_sample_t samples[4] = {0};
     (void)hstx_packet_set_audio_samples(&packet, samples, 4, 4);
     hstx_encode_data_island(&silence_packet, &packet, false, true);
+}
+
+void hstx_di_queue_set_line_rate(uint32_t line_rate_hz)
+{
+    di_line_rate_hz = line_rate_hz;
+    audio_sample_accum = 0;
 }
 
 void hstx_di_queue_set_sample_rate(uint32_t sample_rate)
@@ -113,8 +120,9 @@ const uint32_t *__not_in_flash_func(hstx_di_queue_get_audio_packet)(void)
 {
     // Check if it's time to send a 4-sample audio packet (every ~3.9 lines
     // at 32 kHz / 31.5 kHz line rate)
-    if (audio_sample_accum >= 4u * DI_LINE_RATE_HZ) {
-        audio_sample_accum -= 4u * DI_LINE_RATE_HZ;
+    const uint32_t packet_due = 4u * di_line_rate_hz;
+    if (audio_sample_accum >= packet_due) {
+        audio_sample_accum -= packet_due;
         if (di_ring_tail != di_ring_head) {
             const uint32_t *words = di_ring_buffer[di_ring_tail].words;
             di_ring_tail = (di_ring_tail + 1) % DI_RING_BUFFER_SIZE;

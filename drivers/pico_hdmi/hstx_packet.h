@@ -38,7 +38,12 @@ void hstx_packet_init(hstx_packet_t *packet);
 void hstx_packet_set_acr(hstx_packet_t *packet, uint32_t n, uint32_t cts);
 void hstx_packet_set_audio_infoframe(hstx_packet_t *packet, uint32_t sample_rate, uint8_t channels,
                                      uint8_t bits_per_sample);
-void hstx_packet_set_avi_infoframe(hstx_packet_t *packet, uint8_t vic, uint8_t pixel_repetition);
+// picture_aspect: 0 = no data, 1 = 4:3, 2 = 16:9
+void hstx_packet_set_avi_infoframe(hstx_packet_t *packet, uint8_t vic, uint8_t pixel_repetition, uint8_t picture_aspect);
+// Sync polarity and island position of the video mode, for the sync levels
+// hstx_encode_data_island() puts in the islands. Default: 480p (negative
+// sync, islands inside the hsync pulse).
+void hstx_packet_set_sync_mode(bool positive_sync, bool island_in_hsync);
 int hstx_packet_set_audio_samples(hstx_packet_t *packet, const audio_sample_t *samples, int num_samples,
                                   int frame_count);
 // Same as hstx_packet_set_audio_samples but also writes IEC 60958 channel

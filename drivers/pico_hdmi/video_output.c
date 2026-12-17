@@ -34,21 +34,19 @@
 #define TMDS_CTRL_10 0x154u // vsync=1 hsync=0
 #define TMDS_CTRL_11 0x2abu // vsync=1 hsync=1
 
+// The control symbol for sync levels v and h (1 = high), on lane 0
+#define TMDS_CTRL(v, h) ((v) ? ((h) ? TMDS_CTRL_11 : TMDS_CTRL_10) : ((h) ? TMDS_CTRL_01 : TMDS_CTRL_00))
+
 // Sync symbols: Lane 0 carries sync, Lanes 1&2 are always CTRL_00
-#define SYNC_V0_H0 (TMDS_CTRL_00 | (TMDS_CTRL_00 << 10) | (TMDS_CTRL_00 << 20))
-#define SYNC_V0_H1 (TMDS_CTRL_01 | (TMDS_CTRL_00 << 10) | (TMDS_CTRL_00 << 20))
-#define SYNC_V1_H0 (TMDS_CTRL_10 | (TMDS_CTRL_00 << 10) | (TMDS_CTRL_00 << 20))
-#define SYNC_V1_H1 (TMDS_CTRL_11 | (TMDS_CTRL_00 << 10) | (TMDS_CTRL_00 << 20))
+#define SYNC_WORD(v, h) (TMDS_CTRL(v, h) | (TMDS_CTRL_00 << 10) | (TMDS_CTRL_00 << 20))
 
 // Data Island preamble: Lane 0 = sync, Lanes 1&2 = CTRL_01 pattern
 // Per HDMI 1.3a Table 5-2: CTL0=1, CTL1=0, CTL2=1, CTL3=0
-#define PREAMBLE_V0_H0 (TMDS_CTRL_00 | (TMDS_CTRL_01 << 10) | (TMDS_CTRL_01 << 20))
-#define PREAMBLE_V1_H0 (TMDS_CTRL_10 | (TMDS_CTRL_01 << 10) | (TMDS_CTRL_01 << 20))
+#define DI_PREAMBLE_WORD(v, h) (TMDS_CTRL(v, h) | (TMDS_CTRL_01 << 10) | (TMDS_CTRL_01 << 20))
 
 // Video preamble: Lane 0 = sync, Lane 1 = CTRL_01, Lane 2 = CTRL_00
 // Per HDMI 1.3a Table 5-2: CTL0=1, CTL1=0, CTL2=0, CTL3=0
-#define VIDEO_PREAMBLE_V0_H1 (TMDS_CTRL_01 | (TMDS_CTRL_01 << 10) | (TMDS_CTRL_00 << 20))
-#define VIDEO_PREAMBLE_V1_H1 (TMDS_CTRL_11 | (TMDS_CTRL_01 << 10) | (TMDS_CTRL_00 << 20))
+#define VIDEO_PREAMBLE_WORD(v, h) (TMDS_CTRL(v, h) | (TMDS_CTRL_01 << 10) | (TMDS_CTRL_00 << 20))
 
 // Video guard band: Per HDMI 1.3a Table 5-5
 // CH0 = 0b1011001100 (0x2CC), CH1 = 0b0100110011 (0x133), CH2 = 0b1011001100 (0x2CC)
@@ -60,11 +58,12 @@
 #define HSTX_CMD_TMDS_REPEAT (0x3u << 12)
 #define HSTX_CMD_NOP (0xfu << 12)
 
-#define SYNC_AFTER_DI (MODE_H_SYNC_WIDTH - W_PREAMBLE - W_DATA_ISLAND)
-
 // Video preamble and guard band widths (HDMI 1.3a Section 5.2.2)
 #define W_VIDEO_PREAMBLE 8
 #define W_VIDEO_GUARD_BAND 2
+
+// The pixel words of a line buffer, at every resolution
+#define LINE_DATA_WORDS (MODE_H_ACTIVE_PIXELS / 2)
 
 // ============================================================================
 // Audio/Video State
@@ -73,6 +72,40 @@
 uint16_t frame_width = 0;
 uint16_t frame_height = 0;
 volatile uint32_t video_frame_count = 0;
+
+// The timing of the current resolution (video_output.h). Starts as 480p, the
+// MODE_* defines, so nothing changes for a caller that never picks another.
+video_timing_t video_timing = {
+    .h_front_porch = MODE_H_FRONT_PORCH,
+    .h_sync_width = MODE_H_SYNC_WIDTH,
+    .h_back_porch = MODE_H_BACK_PORCH,
+    .h_active_pixels = MODE_H_ACTIVE_PIXELS,
+    .v_front_porch = MODE_V_FRONT_PORCH,
+    .v_sync_width = MODE_V_SYNC_WIDTH,
+    .v_back_porch = MODE_V_BACK_PORCH,
+    .v_active_lines = MODE_V_ACTIVE_LINES,
+    .v_total_lines = MODE_V_TOTAL_LINES,
+    .v_active_start = MODE_V_TOTAL_LINES - MODE_V_ACTIVE_LINES,
+    .lines_per_row = 2,
+    .tmds_pixels = MODE_H_ACTIVE_PIXELS,
+    .border = 0,
+    .line_words = LINE_DATA_WORDS,
+    .enc_shifts = 2,
+    .positive_sync = 0,
+    .island_in_hsync = 1,
+    .vic = 1,
+    .pixel_khz = 25200,
+};
+static video_resolution_t video_resolution = VIDEO_RES_480P;
+
+// The control symbols of a line, for vsync off [0] and on [1], at the sync
+// polarity of the resolution (video_output_set_resolution):
+//   sync_idle    hsync not asserted (front and back porch)
+//   sync_pulse   hsync asserted
+//   di_preamble  data-island preamble, at the hsync level where the island sits
+//   video_pre    video preamble (in the back porch, hsync not asserted)
+// In SRAM: build_line_with_di() reads them from the scanline IRQ.
+static uint32_t sync_idle[2], sync_pulse[2], di_preamble[2], video_pre[2];
 
 #if HSTX_DEBUG
 static volatile uint32_t irq_count = 0;
@@ -123,7 +156,12 @@ static bool dvi_mode = false; // Default to HDMI mode (full features with audio)
 // current active line, the scanline callback fills line_buffer[fill_idx] with
 // the next line's pixels. This removes the write/read race and lets us
 // reconfigure the DMA *before* calling the (slow) scanline callback.
-static uint16_t line_buffer[2][MODE_H_ACTIVE_PIXELS] __attribute__((aligned(4)));
+//
+// Each buffer has 2 words after its LINE_DATA_WORDS pixel words. At 720p
+// (not Stretch) they hold the right border, a TMDS_REPEAT of black: it has to
+// follow the pixels in the stream, and the pixel run is the last transfer of
+// the line. The callbacks write only the pixel words.
+static uint32_t line_buffer[2][LINE_DATA_WORDS + 2];
 static uint8_t line_buf_fill_idx = 0;  // buffer the callback writes into
 static uint8_t line_buf_dma_idx = 0;   // buffer the next pixel-data DMA reads
 static uint32_t v_scanline = 2;
@@ -145,26 +183,11 @@ static volatile int resync_count = 0;
 // Command Lists
 // ============================================================================
 
-// Pure DVI command lists (no Data Islands)
-static uint32_t vblank_line_vsync_off[] = {HSTX_CMD_RAW_REPEAT | MODE_H_FRONT_PORCH,
-                                           SYNC_V1_H1,
-                                           HSTX_CMD_NOP,
-                                           HSTX_CMD_RAW_REPEAT | MODE_H_SYNC_WIDTH,
-                                           SYNC_V1_H0,
-                                           HSTX_CMD_NOP,
-                                           HSTX_CMD_RAW_REPEAT | (MODE_H_BACK_PORCH + MODE_H_ACTIVE_PIXELS),
-                                           SYNC_V1_H1,
-                                           HSTX_CMD_NOP};
-
-static uint32_t vblank_line_vsync_on[] = {HSTX_CMD_RAW_REPEAT | MODE_H_FRONT_PORCH,
-                                          SYNC_V0_H1,
-                                          HSTX_CMD_NOP,
-                                          HSTX_CMD_RAW_REPEAT | MODE_H_SYNC_WIDTH,
-                                          SYNC_V0_H0,
-                                          HSTX_CMD_NOP,
-                                          HSTX_CMD_RAW_REPEAT | (MODE_H_BACK_PORCH + MODE_H_ACTIVE_PIXELS),
-                                          SYNC_V0_H1,
-                                          HSTX_CMD_NOP};
+// Pure DVI command lists (no Data Islands). Built by build_dvi_lists() for the
+// resolution; the comments below give the 480p numbers they were tuned for.
+#define DVI_BLANK_WORDS 9
+static uint32_t vblank_line_vsync_off[DVI_BLANK_WORDS];
+static uint32_t vblank_line_vsync_on[DVI_BLANK_WORDS];
 
 // Active video line for DVI mode (no Data Island, just sync + pixels), with
 // the back porch sent as three runs of 16. The output is the same as one run
@@ -190,14 +213,15 @@ static uint32_t vblank_line_vsync_on[] = {HSTX_CMD_RAW_REPEAT | MODE_H_FRONT_POR
 // 48-pixel back porch, so the pixel DMA has ~1.9 us to deliver its first word
 // before the TMDS run starts. The render IRQ that follows starts later by the
 // same amount as its deadline, so its budget is unchanged.
-#define BACK_PORCH_RUN (MODE_H_BACK_PORCH / 3)
-_Static_assert(MODE_H_BACK_PORCH % 3 == 0, "back porch must split evenly");
-static uint32_t vactive_line_dvi[] = {
-    HSTX_CMD_RAW_REPEAT | MODE_H_FRONT_PORCH, SYNC_V1_H1, HSTX_CMD_NOP,
-    HSTX_CMD_RAW_REPEAT | MODE_H_SYNC_WIDTH,  SYNC_V1_H0, HSTX_CMD_NOP,
-    HSTX_CMD_RAW_REPEAT | BACK_PORCH_RUN,     SYNC_V1_H1, HSTX_CMD_NOP,
-    HSTX_CMD_RAW_REPEAT | BACK_PORCH_RUN,     SYNC_V1_H1, HSTX_CMD_NOP,
-    HSTX_CMD_RAW_REPEAT | BACK_PORCH_RUN,     SYNC_V1_H1, HSTX_CMD_TMDS | MODE_H_ACTIVE_PIXELS};
+//
+// At 720p the back porch (220) goes as runs of 73, 73 and 74, and the 720p
+// left border (TMDS_REPEAT of black, 2 words) comes after them. The list then
+// completes about 210 pixel clocks into the line, plus the 160-pixel right
+// border of the previous line still in the FIFO: ~5 us at 73.8 MHz, as at
+// 480p. 720p Stretch has no border: ~3.3 us, still more than HDMI 480p.
+#define DVI_ACTIVE_WORDS_MAX 18
+static uint32_t vactive_line_dvi[DVI_ACTIVE_WORDS_MAX];
+static uint32_t vactive_line_dvi_len;
 
 // First blank line after the active area in DVI mode: the same symbols as
 // vblank_line_vsync_off, with the 688-pixel run sent as four runs of 172.
@@ -217,21 +241,19 @@ static uint32_t vactive_line_dvi[] = {
 // Split like this, line 0 completes ~284 pixel clocks into the line. That
 // gives the IRQ loading line 1 ~12 us and the one loading line 2 ~20 us. In
 // HDMI mode the 32-word data island on every blank line has a similar effect
-// (~2.9 us here).
-#define FIRST_BLANK_RUN ((MODE_H_BACK_PORCH + MODE_H_ACTIVE_PIXELS) / 4)
-_Static_assert((MODE_H_BACK_PORCH + MODE_H_ACTIVE_PIXELS) % 4 == 0, "first blank line must split evenly");
-static uint32_t vblank_line_first_dvi[] = {
-    HSTX_CMD_RAW_REPEAT | MODE_H_FRONT_PORCH, SYNC_V1_H1, HSTX_CMD_NOP,
-    HSTX_CMD_RAW_REPEAT | MODE_H_SYNC_WIDTH,  SYNC_V1_H0, HSTX_CMD_NOP,
-    HSTX_CMD_RAW_REPEAT | FIRST_BLANK_RUN,    SYNC_V1_H1, HSTX_CMD_NOP,
-    HSTX_CMD_RAW_REPEAT | FIRST_BLANK_RUN,    SYNC_V1_H1, HSTX_CMD_NOP,
-    HSTX_CMD_RAW_REPEAT | FIRST_BLANK_RUN,    SYNC_V1_H1, HSTX_CMD_NOP,
-    HSTX_CMD_RAW_REPEAT | FIRST_BLANK_RUN,    SYNC_V1_H1, HSTX_CMD_NOP};
+// (~2.9 us here). At 720p the runs are 4 x 375.
+#define DVI_FIRST_BLANK_WORDS 18
+static uint32_t vblank_line_first_dvi[DVI_FIRST_BLANK_WORDS];
 
-static uint32_t vactive_di_ping[128], vactive_di_pong[128], vactive_di_null[128];
+// The command lists with a data island, built by build_line_with_di(). The
+// longest is a 720p active line (3x, with the left border): front porch 3,
+// hsync 3, preamble 3, island 1 + 36 + 1, back porch 3, video preamble 3,
+// guard band 2, border 2, pixel command 1 = 58 words. (480p: 56.)
+#define DI_LINE_WORDS_MAX 58
+static uint32_t vactive_di_ping[DI_LINE_WORDS_MAX], vactive_di_pong[DI_LINE_WORDS_MAX], vactive_di_null[DI_LINE_WORDS_MAX];
 static uint32_t vactive_di_len, vactive_di_null_len;
 
-static uint32_t vblank_di_ping[128], vblank_di_pong[128], vblank_di_null[128];
+static uint32_t vblank_di_ping[DI_LINE_WORDS_MAX], vblank_di_pong[DI_LINE_WORDS_MAX], vblank_di_null[DI_LINE_WORDS_MAX];
 static uint32_t vblank_di_len, vblank_di_null_len;
 
 // DVI-mode null-DI cmdlist for VSYNC-active blanking lines. The other
@@ -239,14 +261,14 @@ static uint32_t vblank_di_len, vblank_di_null_len;
 // variant so DVI mode can emit the same HDMI-structured cmdlist (data-island
 // period + video preamble + guard band) on every line of the frame, including
 // the 2-line vertical sync pulse. See video_output_init().
-static uint32_t vblank_di_null_vsync_on[128];
+static uint32_t vblank_di_null_vsync_on[DI_LINE_WORDS_MAX];
 static uint32_t vblank_di_null_vsync_on_len;
 
-static uint32_t vblank_acr_vsync_on[64], vblank_acr_vsync_on_len;
-static uint32_t vblank_acr_vsync_off[64], vblank_acr_vsync_off_len;
-static uint32_t vblank_infoframe_vsync_on[64], vblank_infoframe_vsync_on_len;
-static uint32_t vblank_infoframe_vsync_off[64], vblank_infoframe_vsync_off_len;
-static uint32_t vblank_avi_infoframe[64], vblank_avi_infoframe_len;
+static uint32_t vblank_acr_vsync_on[DI_LINE_WORDS_MAX], vblank_acr_vsync_on_len;
+static uint32_t vblank_acr_vsync_off[DI_LINE_WORDS_MAX], vblank_acr_vsync_off_len;
+static uint32_t vblank_infoframe_vsync_on[DI_LINE_WORDS_MAX], vblank_infoframe_vsync_on_len;
+static uint32_t vblank_infoframe_vsync_off[DI_LINE_WORDS_MAX], vblank_infoframe_vsync_off_len;
+static uint32_t vblank_avi_infoframe[DI_LINE_WORDS_MAX], vblank_avi_infoframe_len;
 
 // ============================================================================
 // HSTX bring-up and resync
@@ -305,10 +327,13 @@ static void __not_in_flash_func(hstx_configure)(void)
         4 << HSTX_CTRL_EXPAND_TMDS_L1_NBITS_LSB |
         7 << HSTX_CTRL_EXPAND_TMDS_L2_ROT_LSB |
         4 << HSTX_CTRL_EXPAND_TMDS_L2_NBITS_LSB;
-    // Pixels (TMDS) come in 4 8-bit chunks. Control symbols (RAW) are an
-    // entire 32-bit word.
+    // Pixels (TMDS): enc_shifts pixels per word, rotated by 16 bits between
+    // them, so a word gives its low half, high half, low half, high half...
+    // 480p: 2 pixels (the callbacks put two halves in each word); 720p: 3
+    // (lo, hi, lo); 720p Stretch: 4. Control symbols (RAW) are an entire
+    // 32-bit word.
     hstx_ctrl_hw->expand_shift =
-        2 << HSTX_CTRL_EXPAND_SHIFT_ENC_N_SHIFTS_LSB |
+        (uint32_t)video_timing.enc_shifts << HSTX_CTRL_EXPAND_SHIFT_ENC_N_SHIFTS_LSB |
         16 << HSTX_CTRL_EXPAND_SHIFT_ENC_SHIFT_LSB |
         1 << HSTX_CTRL_EXPAND_SHIFT_RAW_N_SHIFTS_LSB |
         0 << HSTX_CTRL_EXPAND_SHIFT_RAW_SHIFT_LSB;
@@ -396,19 +421,30 @@ static void __not_in_flash_func(hstx_resync)(void)
 
 // __not_in_flash_func: called from the scanline DMA IRQ; must not fetch from
 // flash while the QMI may be saturated (CHD decompress, PSRAM traffic).
+//
+// One line with a data island. 480p puts the island inside the 96-pixel hsync
+// pulse. The 40-pixel pulse of 720p is too narrow for its 44 pixels
+// (preamble + island), so there it opens the back porch instead.
 static uint32_t __not_in_flash_func(build_line_with_di)(uint32_t *buf, const uint32_t *di_words, bool vsync, bool active)
 {
+    const video_timing_t *t = &video_timing;
     uint32_t *p = buf;
-    uint32_t sync_h0 = vsync ? SYNC_V0_H0 : SYNC_V1_H0;
-    uint32_t sync_h1 = vsync ? SYNC_V0_H1 : SYNC_V1_H1;
-    uint32_t preamble = vsync ? PREAMBLE_V0_H0 : PREAMBLE_V1_H0;
+    const uint32_t idle = sync_idle[vsync];
+    const uint32_t pulse = sync_pulse[vsync];
+    uint32_t porch; // back-porch pixels left after the island
 
-    *p++ = HSTX_CMD_RAW_REPEAT | MODE_H_FRONT_PORCH;
-    *p++ = sync_h1;
+    *p++ = HSTX_CMD_RAW_REPEAT | t->h_front_porch;
+    *p++ = idle;
     *p++ = HSTX_CMD_NOP;
 
+    if (!t->island_in_hsync) {
+        *p++ = HSTX_CMD_RAW_REPEAT | t->h_sync_width;
+        *p++ = pulse;
+        *p++ = HSTX_CMD_NOP;
+    }
+
     *p++ = HSTX_CMD_RAW_REPEAT | W_PREAMBLE;
-    *p++ = preamble;
+    *p++ = di_preamble[vsync];
     *p++ = HSTX_CMD_NOP;
 
     *p++ = HSTX_CMD_RAW | W_DATA_ISLAND;
@@ -416,36 +452,123 @@ static uint32_t __not_in_flash_func(build_line_with_di)(uint32_t *buf, const uin
         *p++ = di_words[i];
     *p++ = HSTX_CMD_NOP;
 
-    *p++ = HSTX_CMD_RAW_REPEAT | SYNC_AFTER_DI;
-    *p++ = sync_h0;
-    *p++ = HSTX_CMD_NOP;
+    if (t->island_in_hsync) {
+        // the rest of the hsync pulse
+        *p++ = HSTX_CMD_RAW_REPEAT | (t->h_sync_width - W_PREAMBLE - W_DATA_ISLAND);
+        *p++ = pulse;
+        *p++ = HSTX_CMD_NOP;
+        porch = t->h_back_porch;
+    } else {
+        porch = t->h_back_porch - W_PREAMBLE - W_DATA_ISLAND;
+    }
 
     if (active) {
         // HDMI 1.3a Section 5.2.2: Video Data Period requires preamble and guard band
-        uint32_t video_preamble = vsync ? VIDEO_PREAMBLE_V0_H1 : VIDEO_PREAMBLE_V1_H1;
 
         // Control period (back porch minus preamble and guard band)
-        *p++ = HSTX_CMD_RAW_REPEAT | (MODE_H_BACK_PORCH - W_VIDEO_PREAMBLE - W_VIDEO_GUARD_BAND);
-        *p++ = sync_h1;
+        *p++ = HSTX_CMD_RAW_REPEAT | (porch - W_VIDEO_PREAMBLE - W_VIDEO_GUARD_BAND);
+        *p++ = idle;
         *p++ = HSTX_CMD_NOP;
 
         // Video Preamble (8 pixels)
         *p++ = HSTX_CMD_RAW_REPEAT | W_VIDEO_PREAMBLE;
-        *p++ = video_preamble;
+        *p++ = video_pre[vsync];
         *p++ = HSTX_CMD_NOP;
 
         // Video Guard Band (2 pixels)
         *p++ = HSTX_CMD_RAW_REPEAT | W_VIDEO_GUARD_BAND;
         *p++ = VIDEO_GUARD_BAND;
 
+        // 720p: the black left border (the right one follows the pixels, see line_buffer)
+        if (t->border) {
+            *p++ = HSTX_CMD_TMDS_REPEAT | t->border;
+            *p++ = 0;
+        }
+
         // Active video pixels
-        *p++ = HSTX_CMD_TMDS | MODE_H_ACTIVE_PIXELS;
+        *p++ = HSTX_CMD_TMDS | t->tmds_pixels;
     } else {
-        *p++ = HSTX_CMD_RAW_REPEAT | (MODE_H_BACK_PORCH + MODE_H_ACTIVE_PIXELS);
-        *p++ = sync_h1;
+        *p++ = HSTX_CMD_RAW_REPEAT | (porch + t->h_active_pixels);
+        *p++ = idle;
         *p++ = HSTX_CMD_NOP;
     }
     return (uint32_t)(p - buf);
+}
+
+// The control symbols at the sync polarity of the current resolution. At
+// init only, so in flash.
+static void build_sync_words(void)
+{
+    const video_timing_t *t = &video_timing;
+    const int idle_h = t->positive_sync ? 0 : 1; // hsync level outside the pulse
+    for (int v = 0; v < 2; v++)
+    {
+        const int level_v = t->positive_sync ? v : !v;
+        sync_idle[v] = SYNC_WORD(level_v, idle_h);
+        sync_pulse[v] = SYNC_WORD(level_v, !idle_h);
+        di_preamble[v] = DI_PREAMBLE_WORD(level_v, t->island_in_hsync ? !idle_h : idle_h);
+        video_pre[v] = VIDEO_PREAMBLE_WORD(level_v, idle_h);
+    }
+}
+
+// The DVI command lists (no data islands) for the current resolution. At
+// init only, so in flash.
+static void build_dvi_lists(void)
+{
+    const video_timing_t *t = &video_timing;
+    uint32_t *p;
+
+    for (int v = 0; v < 2; v++) {
+        p = v ? vblank_line_vsync_on : vblank_line_vsync_off;
+        *p++ = HSTX_CMD_RAW_REPEAT | t->h_front_porch;
+        *p++ = sync_idle[v];
+        *p++ = HSTX_CMD_NOP;
+        *p++ = HSTX_CMD_RAW_REPEAT | t->h_sync_width;
+        *p++ = sync_pulse[v];
+        *p++ = HSTX_CMD_NOP;
+        *p++ = HSTX_CMD_RAW_REPEAT | (t->h_back_porch + t->h_active_pixels);
+        *p++ = sync_idle[v];
+        *p++ = HSTX_CMD_NOP;
+    }
+
+    // See vactive_line_dvi: the back porch as three runs, the last one
+    // followed by the pixel command (and at 720p the left border) instead
+    // of a NOP.
+    p = vactive_line_dvi;
+    *p++ = HSTX_CMD_RAW_REPEAT | t->h_front_porch;
+    *p++ = sync_idle[0];
+    *p++ = HSTX_CMD_NOP;
+    *p++ = HSTX_CMD_RAW_REPEAT | t->h_sync_width;
+    *p++ = sync_pulse[0];
+    *p++ = HSTX_CMD_NOP;
+    const uint32_t run = t->h_back_porch / 3;
+    for (int i = 0; i < 3; i++) {
+        *p++ = HSTX_CMD_RAW_REPEAT | (i < 2 ? run : t->h_back_porch - 2 * run);
+        *p++ = sync_idle[0];
+        if (i < 2)
+            *p++ = HSTX_CMD_NOP;
+    }
+    if (t->border) {
+        *p++ = HSTX_CMD_TMDS_REPEAT | t->border;
+        *p++ = 0;
+    }
+    *p++ = HSTX_CMD_TMDS | t->tmds_pixels;
+    vactive_line_dvi_len = (uint32_t)(p - vactive_line_dvi);
+
+    // See vblank_line_first_dvi: back porch and active area as four runs
+    p = vblank_line_first_dvi;
+    *p++ = HSTX_CMD_RAW_REPEAT | t->h_front_porch;
+    *p++ = sync_idle[0];
+    *p++ = HSTX_CMD_NOP;
+    *p++ = HSTX_CMD_RAW_REPEAT | t->h_sync_width;
+    *p++ = sync_pulse[0];
+    *p++ = HSTX_CMD_NOP;
+    const uint32_t blank = t->h_back_porch + t->h_active_pixels;
+    for (int i = 0; i < 4; i++) {
+        *p++ = HSTX_CMD_RAW_REPEAT | (i < 3 ? blank / 4 : blank - 3 * (blank / 4));
+        *p++ = sync_idle[0];
+        *p++ = HSTX_CMD_NOP;
+    }
 }
 
 typedef struct {
@@ -459,17 +582,18 @@ typedef struct {
 
 static inline void __not_in_flash_func(get_scanline_state)(uint32_t v_scanline, scanline_state_t *state)
 {
-    state->vsync_active = (v_scanline >= MODE_V_FRONT_PORCH && v_scanline < (MODE_V_FRONT_PORCH + MODE_V_SYNC_WIDTH));
-    state->front_porch = (v_scanline < MODE_V_FRONT_PORCH);
-    state->back_porch = (v_scanline >= MODE_V_FRONT_PORCH + MODE_V_SYNC_WIDTH &&
-                         v_scanline < MODE_V_FRONT_PORCH + MODE_V_SYNC_WIDTH + MODE_V_BACK_PORCH);
-    state->active_video = (!state->vsync_active && !state->front_porch && !state->back_porch);
+    const uint32_t sync_start = video_timing.v_front_porch;
+    const uint32_t sync_end = sync_start + video_timing.v_sync_width;
+    const uint32_t active_start = video_timing.v_active_start;
+    state->vsync_active = (v_scanline >= sync_start && v_scanline < sync_end);
+    state->front_porch = (v_scanline < sync_start);
+    state->back_porch = (v_scanline >= sync_end && v_scanline < active_start);
+    state->active_video = (v_scanline >= active_start);
 
-    state->send_acr = (v_scanline >= (MODE_V_FRONT_PORCH + MODE_V_SYNC_WIDTH) &&
-                       v_scanline < (MODE_V_TOTAL_LINES - MODE_V_ACTIVE_LINES) && (v_scanline % 4 == 0));
+    state->send_acr = (state->back_porch && (v_scanline % 4 == 0));
 
     if (state->active_video) {
-        state->active_line = v_scanline - (MODE_V_TOTAL_LINES - MODE_V_ACTIVE_LINES);
+        state->active_line = v_scanline - active_start;
     } else {
         state->active_line = 0;
     }
@@ -487,13 +611,13 @@ static inline void __not_in_flash_func(video_output_handle_vsync)(dma_channel_hw
         ch->read_addr = (uintptr_t)vblank_line_vsync_on;
         ch->transfer_count = count_of(vblank_line_vsync_on);
 #endif
-        if (v_scanline == MODE_V_FRONT_PORCH) {
+        if (v_scanline == video_timing.v_front_porch) {
             video_frame_count++;
             if (vsync_callback)
                 vsync_callback();
         }
     } else {
-        if (v_scanline == MODE_V_FRONT_PORCH) {
+        if (v_scanline == video_timing.v_front_porch) {
             ch->read_addr = (uintptr_t)vblank_acr_vsync_on;
             ch->transfer_count = vblank_acr_vsync_on_len;
             video_frame_count++;
@@ -519,7 +643,7 @@ static inline void __not_in_flash_func(video_output_handle_active_start)(dma_cha
         ch->transfer_count = vactive_di_null_len;
 #else
         ch->read_addr = (uintptr_t)vactive_line_dvi;
-        ch->transfer_count = count_of(vactive_line_dvi);
+        ch->transfer_count = vactive_line_dvi_len;
 #endif
     } else {
         uint32_t *buf = dma_pong ? vactive_di_ping : vactive_di_pong;
@@ -546,14 +670,14 @@ static inline void __not_in_flash_func(video_output_handle_active_start)(dma_cha
     //    optional scanline darken). DMA is already armed, so if this overruns
     //    the active region we still chain to a valid cmdlist rather than
     //    zero-length garbage.
-    uint32_t *dst32 = (uint32_t *)line_buffer[fill_idx];
+    uint32_t *dst32 = line_buffer[fill_idx];
     if (scanline_callback) {
         scanline_callback(v_scanline, active_line, dst32);
     } else {
         // Volatile stores, so GCC cannot turn the loop into a call to the
         // flash-resident memset from inside the IRQ.
         volatile uint32_t *zp = dst32;
-        for (uint32_t i = 0; i < MODE_H_ACTIVE_PIXELS / 2; i++) {
+        for (uint32_t i = 0; i < LINE_DATA_WORDS; i++) {
             zp[i] = 0;
         }
     }
@@ -607,7 +731,7 @@ static inline void __not_in_flash_func(video_output_handle_active_data)(dma_chan
         late_pixel_reloads++;
 #endif
     ch->read_addr = (uintptr_t)line_buffer[line_buf_dma_idx];
-    ch->transfer_count = (MODE_H_ACTIVE_PIXELS * sizeof(uint16_t)) / sizeof(uint32_t);
+    ch->transfer_count = video_timing.line_words;
 }
 
 // ============================================================================
@@ -644,49 +768,54 @@ void __not_in_flash_func(dma_irq_handler)(void)
     } else {
         video_output_handle_blanking(ch, v_scanline, state.send_acr, dma_pong);
     }
-    if (!vactive_cmdlist_posted)
-        v_scanline = (v_scanline + 1) % MODE_V_TOTAL_LINES;
+    if (!vactive_cmdlist_posted && ++v_scanline == video_timing.v_total_lines)
+        v_scanline = 0;
 }
 
 // ============================================================================
 // Public Interface
 // ============================================================================
 
-// ACR N/CTS lookup for 25.2 MHz pixel clock (HDMI spec Table 7-1/7-2)
+// ACR N/CTS (HDMI spec Table 7-1/7-2): CTS = f_TMDS x N / (128 x fs). With
+// the standard N, the 32/48/96/192 kHz rates give a CTS of the pixel clock in
+// kHz and the 44.1 kHz family 10/9 of it: 25200 / 28000 at 480p, 73800 /
+// 82000 at 720p. Both are whole numbers, so the sink's audio clock is exact.
 static void get_acr_params(uint32_t sample_rate, uint32_t *n, uint32_t *cts)
 {
+    const uint32_t cts48 = video_timing.pixel_khz;
+    const uint32_t cts44 = video_timing.pixel_khz * 10 / 9;
     switch (sample_rate) {
         case 32000:
             *n = 4096;
-            *cts = 25200;
+            *cts = cts48;
             break;
         case 44100:
             *n = 6272;
-            *cts = 28000;
+            *cts = cts44;
             break;
         case 48000:
             *n = 6144;
-            *cts = 25200;
+            *cts = cts48;
             break;
         case 88200:
             *n = 12544;
-            *cts = 28000;
+            *cts = cts44;
             break;
         case 96000:
             *n = 12288;
-            *cts = 25200;
+            *cts = cts48;
             break;
         case 176400:
             *n = 25088;
-            *cts = 28000;
+            *cts = cts44;
             break;
         case 192000:
             *n = 24576;
-            *cts = 25200;
+            *cts = cts48;
             break;
         default:
             *n = 6144;
-            *cts = 25200;
+            *cts = cts48;
             break; // fallback to 48kHz
     }
 }
@@ -729,10 +858,83 @@ static void configure_audio_packets(uint32_t sample_rate)
     vblank_infoframe_vsync_off_len = build_line_with_di(vblank_infoframe_vsync_off, island.words, false, false);
 }
 
+void video_output_set_resolution(video_resolution_t res)
+{
+    video_timing_t *t = &video_timing;
+#ifdef VIDEO_MODE_320x240
+    res = VIDEO_RES_480P; // the line buffers of that mode are 640 words
+#endif
+    if (res == VIDEO_RES_720P || res == VIDEO_RES_720P_STRETCH)
+    {
+        // CEA VIC 4 with a front porch of 100 instead of 110, at 73.8 MHz:
+        // 1640 x 750 x 60 Hz exactly (see video_output.h)
+        t->h_front_porch = 100;
+        t->h_sync_width = 40;
+        t->h_back_porch = 220;
+        t->h_active_pixels = 1280;
+        t->v_front_porch = 5;
+        t->v_sync_width = 5;
+        t->v_back_porch = 20;
+        t->v_active_lines = 720;
+        t->lines_per_row = 3;
+        t->enc_shifts = res == VIDEO_RES_720P ? 3 : 4;
+        t->positive_sync = 1;
+        t->island_in_hsync = 0;
+        t->vic = 4;
+        t->pixel_khz = 73800;
+    }
+    else
+    {
+        res = VIDEO_RES_480P;
+        t->h_front_porch = MODE_H_FRONT_PORCH;
+        t->h_sync_width = MODE_H_SYNC_WIDTH;
+        t->h_back_porch = MODE_H_BACK_PORCH;
+        t->h_active_pixels = MODE_H_ACTIVE_PIXELS;
+        t->v_front_porch = MODE_V_FRONT_PORCH;
+        t->v_sync_width = MODE_V_SYNC_WIDTH;
+        t->v_back_porch = MODE_V_BACK_PORCH;
+        t->v_active_lines = MODE_V_ACTIVE_LINES;
+        t->lines_per_row = 2;
+        t->enc_shifts = 2;
+        t->positive_sync = 0;
+        t->island_in_hsync = 1;
+        t->vic = 1;
+        t->pixel_khz = 25200;
+    }
+    t->v_total_lines = t->v_front_porch + t->v_sync_width + t->v_back_porch + t->v_active_lines;
+    t->v_active_start = t->v_total_lines - t->v_active_lines;
+    t->tmds_pixels = LINE_DATA_WORDS * t->enc_shifts;
+    t->border = (t->h_active_pixels - t->tmds_pixels) / 2;
+    t->line_words = LINE_DATA_WORDS + (t->border ? 2 : 0);
+    video_resolution = res;
+
+    // The right border after the pixels of every line (see line_buffer)
+    for (int i = 0; i < 2; i++)
+    {
+        line_buffer[i][LINE_DATA_WORDS] = HSTX_CMD_TMDS_REPEAT | t->border;
+        line_buffer[i][LINE_DATA_WORDS + 1] = 0;
+    }
+
+    // The data islands carry the sync levels too, and the audio packets are
+    // encoded on core 0 (hstx_push_audio_sample), before and after init.
+    hstx_packet_set_sync_mode(t->positive_sync, t->island_in_hsync);
+    hstx_di_queue_set_line_rate(t->pixel_khz * 1000u /
+                                (t->h_front_porch + t->h_sync_width + t->h_back_porch + t->h_active_pixels));
+}
+
+video_resolution_t video_output_get_resolution(void)
+{
+    return video_resolution;
+}
+
 void video_output_init(uint16_t width, uint16_t height)
 {
     frame_width = width;
     frame_height = height;
+
+    // Before anything below builds a command list
+    build_sync_words();
+    build_dvi_lists();
 
     // Configure clk_hstx for the current video mode
     // After set_sys_clock_khz(), clk_hstx needs to be reconfigured
@@ -755,15 +957,19 @@ void video_output_init(uint16_t width, uint16_t height)
 
 #ifdef VIDEO_MODE_320x240
     // PR=3 (4x repetition) for 1280x240 representing 320x240
-    hstx_packet_set_avi_infoframe(&packet, 1, 3);
+    hstx_packet_set_avi_infoframe(&packet, 1, 3, 0);
 #else
-    hstx_packet_set_avi_infoframe(&packet, 1, 0);
+    // 720p: VIC 4 is 16:9. 480p leaves the picture aspect unset, as it always has.
+    hstx_packet_set_avi_infoframe(&packet, video_timing.vic, 0, video_timing.vic == 4 ? 2 : 0);
 #endif
     hstx_encode_data_island(&island, &packet, false, true);
     vblank_avi_infoframe_len = build_line_with_di(vblank_avi_infoframe, island.words, false, false);
 
     vblank_di_null_len = build_line_with_di(vblank_di_null, hstx_get_null_data_island(false, true), false, false);
     vactive_di_null_len = build_line_with_di(vactive_di_null, hstx_get_null_data_island(false, true), false, true);
+    // The longest line there is (see DI_LINE_WORDS_MAX): a new mode must not outgrow the lists
+    if (vactive_di_null_len > DI_LINE_WORDS_MAX || vactive_line_dvi_len > DVI_ACTIVE_WORDS_MAX)
+        panic("video_output: command list of %lu words", (unsigned long)vactive_di_null_len);
 
     // Vsync-active variant for DVI mode's two vsync lines (HDMI mode uses
     // the ACR/InfoFrame cmdlists instead). Built with vsync=true so the sync

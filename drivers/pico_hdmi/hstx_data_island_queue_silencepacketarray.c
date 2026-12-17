@@ -41,6 +41,12 @@ void hstx_di_queue_init(void)
     silence_packet_index = 0;
 }
 
+// 480p only: this variant schedules per frame from MODE_V_TOTAL_LINES
+void hstx_di_queue_set_line_rate(uint32_t line_rate_hz)
+{
+    (void)line_rate_hz;
+}
+
 void hstx_di_queue_set_sample_rate(uint32_t sample_rate)
 {
     uint32_t samples_per_frame = sample_rate / 60;

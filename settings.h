@@ -33,8 +33,9 @@ struct settings
     int8_t volumeLevel; // Volume setting in dB steps, FRENS_VOLUME_MIN..FRENS_VOLUME_MAX: the TLV320 DAC (Fruit Jam) or the PWM output (16 = its original level)
     uint8_t scanlineType;
     // The display options of an LCD (FRENS_LCD builds; other builds keep them as the file has
-    // them). This byte used to be the padding in front of flags, which the code always left at 0,
-    // so the file keeps its size and version and an older file reads as Original, tear-free off.
+    // them), and the HDMI resolution (HDMI builds; LCD builds keep it). This byte used to be the
+    // padding in front of flags, which the code always left at 0, so the file keeps its size and
+    // version and an older file reads as Original, tear-free off, 480p.
     struct
     {
         uint8_t view : 2;        // LcdView: how the game picture fills the screen
@@ -42,7 +43,10 @@ struct settings
                                  // the screen, so the picture cannot tear but they run slower;
                                  // 0 = the screen is refreshed continuously (SNES: 60 fps instead
                                  // of 40 with frame skip off, no tearing seen on the Touch Deck)
-        uint8_t reserved : 5;    // spare bits; reset to 0
+        uint8_t hdmiResolution : 2; // HDMI output: 0 = 480p, 1 = 720p (3x, borders), 2 = 720p Stretch (4x).
+                                 // 720p runs at HDMI_720P_SYS_KHZ (FlashParams.h settingsNeedMaxClock()).
+                                 // Here rather than in flags, which has 1 spare bit left.
+        uint8_t reserved : 3;    // spare bits; reset to 0
     } lcd;
     // 32-bit bitfield container: keeps the bits packed into a single storage
     // unit so adding new flags doesn't change layout per-bit. 16 bits used,

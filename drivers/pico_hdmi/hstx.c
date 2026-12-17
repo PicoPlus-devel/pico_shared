@@ -329,8 +329,8 @@ static void __not_in_flash_func(scale_line)(int load_line, uint32_t w, uint32_t 
 /// lines it does not cover.
 void __not_in_flash_func(scanline_callbackfunc)(uint32_t v_scanline, uint32_t active_line, uint32_t *buff)
 {
-    int load_line = v_scanline - (MODE_V_TOTAL_LINES - MODE_V_ACTIVE_LINES);
-    if (load_line < 0 || load_line >= MODE_V_ACTIVE_LINES)
+    int load_line = v_scanline - video_timing.v_active_start;
+    if (load_line < 0 || load_line >= video_timing.v_active_lines)
         return;
 
     HSTX_vblank = false;
@@ -354,14 +354,25 @@ void __not_in_flash_func(scanline_callbackfunc)(uint32_t v_scanline, uint32_t ac
     }
 #endif
 
-    int Line_dup = load_line >> 1;
+    // The framebuffer row and whether this output line is the darkened one:
+    // 480p shows each row on 2 lines (the 2nd darkened), 720p on 3 (the 3rd).
+    // At 720p the TMDS expander shows each word 3 or 4 pixels wide (low, high,
+    // low[, high] half), so the 1:1 words below are right there too; the 8:7
+    // words mix two pixels in one word and are not (see hstx_setResolution).
+    int Line_dup, is_odd_line;
+    if (video_timing.lines_per_row == 3) {
+        Line_dup = load_line / 3;
+        is_odd_line = load_line - Line_dup * 3 == 2;
+    } else {
+        Line_dup = load_line >> 1;
+        is_odd_line = load_line & 1;
+    }
     const uint32_t DARKEN_MASK = 0x7BDE7BDEu;
     const uint16_t DM = 0x7BDEu;
-    int is_odd_line = load_line & 1;
     int do_scanline = is_odd_line && enableScanLines;
     int stype = enableScanLines ? scanlineType : 0;
 
-    if (enableAspectRatio87) {
+    if (enableAspectRatio87 && video_timing.lines_per_row == 2) {
         const uint16_t *sp = (const uint16_t *)&DisplayBuf[Line_dup * MODE_H_ACTIVE_PIXELS] + 34;
         uint32_t *dp = buff;
 
@@ -590,6 +601,30 @@ void *hstx_default_core1_stack(size_t *out_bytes)
 }
 #endif
 
+bool hstx_resolutionsOffered(void)
+{
+    // 720p shows the 320x240 framebuffer 3 lines per row. The custom frame
+    // sizes and the zoom scale for 480 lines and stay 480p-only.
+#if HSTX_CUSTOM_FRAME_SIZE || HSTX_ZOOM || defined(VIDEO_MODE_320x240)
+    return false;
+#else
+    return true;
+#endif
+}
+
+int hstx_setResolution(int res)
+{
+    if (!hstx_resolutionsOffered() || res < HSTX_RES_480P || res > HSTX_RES_720P_STRETCH)
+        res = HSTX_RES_480P;
+    video_output_set_resolution((video_resolution_t)res);
+    return res;
+}
+
+int hstx_getResolution(void)
+{
+    return (int)video_output_get_resolution();
+}
+
 void hstx_init(bool dviOnly)
 {
     s_hstx_dvi_mode = dviOnly;
@@ -602,7 +637,7 @@ void hstx_init(bool dviOnly)
     size_t stack_bytes;
     uint32_t *stack = (uint32_t *)hstx_default_core1_stack(&stack_bytes);
     multicore_launch_core1_with_stack(video_output_core1_run, stack, stack_bytes);
-    printf("Pico HDMI initialized.\n");
+    printf("Pico HDMI initialized, %s.\n", video_timing.lines_per_row == 3 ? "1280x720" : "640x480");
 }
 
 // Tear HSTX + core1 down and relaunch core1 with a different stack buffer.

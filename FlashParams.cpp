@@ -188,6 +188,20 @@ namespace Frens
     /// FlashParams still at the 378 MHz overclock of older firmware are first moved to
     /// the 384 MHz that replaced it, which also reboots. Without that they would no
     /// longer validate, and the overclock would quietly turn itself off.
+    bool hdmiResolutionOffered()
+    {
+#if FRENS_HDMI
+        return hstx_resolutionsOffered() && _maxFreq == HDMI_720P_SYS_KHZ;
+#else
+        return false;
+#endif
+    }
+
+    bool settingsNeedMaxClock(const struct settings &s)
+    {
+        return s.flags.overclock || s.flags.useFM || (hdmiResolutionOffered() && s.lcd.hdmiResolution != 0);
+    }
+
     void reconcileSettingsWithFlashParams()
     {
 #if HW_CONFIG != 7 && HW_CONFIG != 16
@@ -226,7 +240,7 @@ namespace Frens
         // too. Not for SGX and retroJam, which pick the max clock themselves while
         // Overclock is off. With min == max there is nothing to go down to, and writing
         // it would reboot into the same state forever.
-        if (!settings.flags.overclock && !settings.flags.useFM && _maxFreq != _minFreq &&
+        if (!settingsNeedMaxClock(settings) && _maxFreq != _minFreq &&
             validateFlashParams(*params) && params->cpuFreqKHz == _maxFreq)
         {
             printf("Overclock is off in the settings, turning it off in FlashParams.\n");

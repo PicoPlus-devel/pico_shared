@@ -230,13 +230,15 @@ namespace FlashStore
 #else
     static void __not_in_flash_func(bandScanline)(uint32_t v_scanline, uint32_t active_line, uint32_t *buff)
     {
-        const int top = MODE_V_TOTAL_LINES - MODE_V_ACTIVE_LINES;
+        // Each row is shown on 2 output lines at 480p, 3 at 720p (video_output.h)
+        const int top = video_timing.v_active_start;
+        const int lines = video_timing.lines_per_row;
         const int load = (int)v_scanline - top;
-        if (load >= 0 && load < MODE_V_ACTIVE_LINES)
+        if (load >= 0 && load < video_timing.v_active_lines)
         {
-            const int row = load >> 1;
+            const int row = load / lines;
             if (row < FREE_TOP_ROWS || row >= FREE_BOTTOM_FROM)
-                v_scanline = (uint32_t)(top + 2 * BLANK_ROW + (load & 1));
+                v_scanline = (uint32_t)(top + lines * BLANK_ROW + (load - row * lines));
         }
         scanline_callbackfunc(v_scanline, active_line, buff);
     }

@@ -133,6 +133,11 @@ extern char __flash_binary_start;  // defined in linker script
 extern char __flash_binary_end; 
 extern int abSwapped;      // defined in hid_app.cpp
 
+// The clk_sys of 720p HDMI output (settings.lcd.hdmiResolution). At 8 x 48 MHz
+// USB and the ADC are divided from PLL_SYS, which leaves PLL_USB for the
+// 369 MHz HSTX clock (FrensHelpers.cpp startHstxOutput()).
+#define HDMI_720P_SYS_KHZ 384000
+
 namespace Frens
 {
 #if !HSTX && FRAMEBUFFERISPOSSIBLE

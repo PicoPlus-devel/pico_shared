@@ -132,6 +132,7 @@ namespace FrensSettings
         printf("tateMode: %d\n", settings.flags.tateMode);
         printf("lcd.view: %d\n", settings.lcd.view);
         printf("lcd.tearFree: %d\n", settings.lcd.tearFree);
+        printf("lcd.hdmiResolution: %d\n", settings.lcd.hdmiResolution);
         printf("\n");
     }
     // Settings that have one possible value on this display. On an LCD (FRENS_LCD) there is no
@@ -228,6 +229,7 @@ namespace FrensSettings
         settings.flags.reserved = 0;  // clear spare bits
         settings.lcd.view = (uint8_t)LcdView::ORIGINAL;
         settings.lcd.tearFree = 0; // default: continuous refresh, faster
+        settings.lcd.hdmiResolution = 0; // default: 480p
         settings.lcd.reserved = 0;
         if (emulatorType == emulators::ARCADE)
         {

@@ -187,7 +187,7 @@ void hstx_packet_set_audio_infoframe(hstx_packet_t *packet, uint32_t sample_rate
     compute_all_parity(packet);
 }
 
-void hstx_packet_set_avi_infoframe(hstx_packet_t *packet, uint8_t vic, uint8_t pixel_repetition)
+void hstx_packet_set_avi_infoframe(hstx_packet_t *packet, uint8_t vic, uint8_t pixel_repetition, uint8_t picture_aspect)
 {
     hstx_packet_init(packet);
     packet->header[0] = 0x82;
@@ -195,7 +195,8 @@ void hstx_packet_set_avi_infoframe(hstx_packet_t *packet, uint8_t vic, uint8_t p
     packet->header[2] = 0x0D;
 
     packet->subpacket[0][1] = 0x00;
-    packet->subpacket[0][2] = 0x08;
+    // M1M0 = picture aspect (0 no data, 1 4:3, 2 16:9), R3..R0 = 1000: active format as the picture
+    packet->subpacket[0][2] = (uint8_t)(((picture_aspect & 3) << 4) | 0x08);
     packet->subpacket[0][3] = 0x00;
     packet->subpacket[0][4] = vic;
     packet->subpacket[0][5] = pixel_repetition & 0x0F;
@@ -372,11 +373,29 @@ static void __not_in_flash_func(encode_subpackets_to_lanes)(const hstx_packet_t 
     }
 }
 
+// The sync levels the islands carry (lane 0, TERC4 bits 0 and 1), set by
+// video_output_set_resolution(). 480p: negative sync, the island inside the
+// hsync pulse. 720p: positive sync, the island after the pulse, so hsync is
+// never asserted there. In RAM: read by the encoder below.
+static bool di_sync_positive = false;
+static bool di_in_hsync = true;
+static bool null_islands_initialized = false;
+
+void hstx_packet_set_sync_mode(bool positive_sync, bool island_in_hsync)
+{
+    di_sync_positive = positive_sync;
+    di_in_hsync = island_in_hsync;
+    null_islands_initialized = false; // re-encode them at the new levels
+}
+
 void __not_in_flash_func(hstx_encode_data_island)(hstx_data_island_t *out, const hstx_packet_t *packet, bool vsync_active, bool hsync_active)
 {
-    // REVERTED: vsync_active/hsync_active indicate pulse region, not signal level
-    // For 640x480 (negative polarity), pulse region means signal=0
-    int hv = (vsync_active ? 0 : 2) | (hsync_active ? 0 : 1);
+    // vsync_active/hsync_active indicate the pulse region, not the signal
+    // level. Negative polarity (480p): pulse region means signal=0. An island
+    // placed outside the hsync pulse (720p) always has hsync not asserted.
+    const bool v_level = vsync_active == di_sync_positive;
+    const bool h_level = (hsync_active && di_in_hsync) == di_sync_positive;
+    int hv = (v_level ? 2 : 0) | (h_level ? 1 : 0);
     uint16_t lane0[32];
     uint16_t lane1[32];
     uint16_t lane2[32];
@@ -396,7 +415,6 @@ void __not_in_flash_func(hstx_encode_data_island)(hstx_data_island_t *out, const
 }
 
 static hstx_data_island_t null_islands[4];
-static bool null_islands_initialized = false;
 
 static void init_null_islands(void)
 {

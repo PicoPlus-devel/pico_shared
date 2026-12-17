@@ -68,6 +68,16 @@ bool hstx_setFrameSizeStretched(int width, int height);
 // zoom off, if the window does not fit. HSTX_ZOOM_OFF switches it off.
 bool hstx_setZoom(int mode, int x, int y, int w, int h);
 #endif
+// Output resolution (video_output.h has the details). Set it before
+// hstx_init(), with clk_hstx at 126 MHz (480p) or 369 MHz (720p).
+#define HSTX_RES_480P 0
+#define HSTX_RES_720P 1         // 3x: 960x720 between black borders
+#define HSTX_RES_720P_STRETCH 2 // 4x: 1280x720
+// false in builds that support only 480p (custom frame sizes, zoom)
+bool hstx_resolutionsOffered(void);
+// Returns the resolution set: 480p if res is not offered.
+int hstx_setResolution(int res);
+int hstx_getResolution(void);
 void hstx_init(bool dviOnly);
 void video_output_core1_run(void);
 void hstx_push_audio_sample(const int left, const int right);

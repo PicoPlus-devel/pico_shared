@@ -4370,6 +4370,7 @@ int showSettingsMenu(bool calledFromGame)
         const bool lcdHidden = false;
 #endif
         if (i == MOPT_TEAR_FREE) continue;      // LCD only, listed under Screen Mode above
+        if (i == MOPT_RESOLUTION) continue;     // listed under Display Mode, below
         if (i == MOPT_SPRITE_LIMIT) continue;  // already handled above
         if (i == MOPT_RECENT_GAMES) continue;  // already handled above
         if (i == MOPT_MENU_OVERSCAN) continue; // listed with the menu colors, below
@@ -4404,6 +4405,15 @@ int showSettingsMenu(bool calledFromGame)
             {
                 visibleIndices[visibleCount++] = i;
             }
+        }
+        // Resolution goes right under Display Mode, whether or not that one is shown: it is
+        // appended at the end of the enum, but it is an HDMI option. It reboots, so it follows
+        // the rule for Overclock: a visibility of 1 offers it in the file browser, 2 in game
+        // as well. Only where 720p is possible (FlashParams.cpp hdmiResolutionOffered()).
+        if (i == MOPT_DISPLAY_MODE && Frens::hdmiResolutionOffered() &&
+            g_settings_visibility[MOPT_RESOLUTION] >= (calledFromGame ? 2 : 1))
+        {
+            visibleIndices[visibleCount++] = MOPT_RESOLUTION;
         }
         // Overscan in menu goes right after the menu colors: it is appended at the end
         // of the enum, but it belongs with them. Forced visible for the same reason as
@@ -4764,6 +4774,12 @@ int showSettingsMenu(bool calledFromGame)
             {
                 label = "Display Mode";
                 value = working.flags.useDVIModeForHDMI ? "DVI" : "HDMI";
+                break;
+            }
+            case MenuSettingsIndex::MOPT_RESOLUTION:
+            {
+                label = "Resolution";
+                value = working.lcd.hdmiResolution == 1 ? "720p" : working.lcd.hdmiResolution == 2 ? "720p Stretch" : "480p";
                 break;
             }
             case MenuSettingsIndex::MOPT_EXTERNAL_AUDIO:
@@ -5528,6 +5544,15 @@ int showSettingsMenu(bool calledFromGame)
                         working.lcd.tearFree = !working.lcd.tearFree;
                         break;
                     }
+                    case MOPT_RESOLUTION:
+                    {
+                        // 480p, 720p, 720p Stretch
+                        if (right)
+                            working.lcd.hdmiResolution = (working.lcd.hdmiResolution + 1) % 3;
+                        else
+                            working.lcd.hdmiResolution = working.lcd.hdmiResolution == 0 ? 2 : working.lcd.hdmiResolution - 1;
+                        break;
+                    }
                     case MOPT_SCANLINES:
                     {
 #if HSTX
@@ -5862,6 +5887,8 @@ int showSettingsMenu(bool calledFromGame)
     }
     if (applySettings && (rval == 0 || rval == 5))
     {
+        // A new HDMI resolution takes effect at the next boot (startHstxOutput()).
+        const bool resolutionChanged = working.lcd.hdmiResolution != settings.lcd.hdmiResolution;
 #if HW_CONFIG != 7 && HW_CONFIG != 16
         // Enabling overclock (OFF->ON) boots into a higher clock. If that target
         // exceeds the safe default, warn first and let the user back out. Checked
@@ -5899,21 +5926,36 @@ int showSettingsMenu(bool calledFromGame)
         // PSRAM was changed, rewrite FlashParams and reboot.
         // writeFlashParamsToFlash arms the watchdog and never returns.
 #if HW_CONFIG != 7 && HW_CONFIG != 16
-        const bool highClock = settings.flags.overclock || settings.flags.useFM;
+        // 720p needs the max clock as well (FlashParams.cpp settingsNeedMaxClock())
+        const bool highClock = Frens::settingsNeedMaxClock(settings);
         uint32_t liveKHz   = clock_get_hz(clk_sys) / 1000;
         uint32_t targetKHz = highClock ? Frens::getMaxFreqKHz() : Frens::getMinFreqKHz();
         vreg_voltage targetV = highClock ? Frens::getMaxVoltage() : Frens::getMinVoltage();
         const bool psramOffChanged = workingPsramOff != psramOffInFlash;
         // One write for both, so a save that changes both loses neither.
         const uint32_t options = psramOffChanged ? Frens::getFlashParamsOptions() ^ FLASHPARAM_OPT_DISABLE_PSRAM : Frens::getFlashParamsOptions();
+        const char *resolutionMessage = settings.lcd.hdmiResolution ? "Switching to 720p" : "Switching to 480p";
         if (liveKHz != targetKHz || psramOffChanged)
         {
-            showLoadingScreen(liveKHz != targetKHz ? (highClock ? "Enabling overclock" : "Disabling overclock") : (workingPsramOff ? "Disabling PSRAM" : "Enabling PSRAM"), 60);
+            showLoadingScreen(resolutionChanged ? resolutionMessage : liveKHz != targetKHz ? (highClock ? "Enabling overclock" : "Disabling overclock") : (workingPsramOff ? "Disabling PSRAM" : "Enabling PSRAM"), 60);
             if (Frens::writeFlashParamsToFlash(targetKHz, targetV, options) == false)
             {
                 printf("Failed to write FlashParams\n");
             }
         }
+        else if (resolutionChanged)
+        {
+            // Same clock (Overclock or FM already at the max): just restart into the new
+            // resolution. watchdog_reboot(0, 0, 0), see USB drive mode above.
+            showLoadingScreen(resolutionMessage, 60);
+            watchdog_reboot(0, 0, 0);
+            while (1)
+            {
+                tight_loop_contents();
+            }
+        }
+#else
+        (void)resolutionChanged;
 #endif
     }
     // A PC wrote to the card while in USB drive mode, so the rom list on screen

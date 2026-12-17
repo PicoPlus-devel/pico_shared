@@ -2156,6 +2156,59 @@ const char *storage_get_flash_manufacturer_name(uint8_t manufacturerId)
     }
 #endif
 
+#if HSTX
+    // Start the HSTX output (once: see hstxStarted). An HDMI board starts in the
+    // resolution of the settings. 720p needs clk_hstx at 369 MHz (5 x 73.8 MHz,
+    // video_output.h), from PLL_USB. PLL_USB is free for that only when USB and
+    // the ADC are divided from PLL_SYS: at 384 MHz (setClocksAndStartStdio()),
+    // which the settings give 720p (Frens::settingsNeedMaxClock()). At any other
+    // clock the board stays at 480p.
+    static void startHstxOutput()
+    {
+#if FRENS_HDMI
+        int res = settings.lcd.hdmiResolution;
+        if (res != HSTX_RES_480P && hstx_resolutionsOffered())
+        {
+            const bool hstxOnPllUsb =
+                (clocks_hw->clk[clk_hstx].ctrl & CLOCKS_CLK_HSTX_CTRL_AUXSRC_BITS) ==
+                (CLOCKS_CLK_HSTX_CTRL_AUXSRC_VALUE_CLKSRC_PLL_USB << CLOCKS_CLK_HSTX_CTRL_AUXSRC_LSB);
+            const bool usbOnPllSys =
+                (clocks_hw->clk[clk_usb].ctrl & CLOCKS_CLK_USB_CTRL_AUXSRC_BITS) ==
+                (CLOCKS_CLK_USB_CTRL_AUXSRC_VALUE_CLKSRC_PLL_SYS << CLOCKS_CLK_USB_CTRL_AUXSRC_LSB);
+            if (clock_get_hz(clk_sys) == HDMI_720P_SYS_KHZ * 1000u && hstxOnPllUsb && usbOnPllSys)
+            {
+                // VCO 12 MHz x 123 = 1476 MHz, / 4 = 369 MHz, no divider after it.
+                // The output has not started yet, so nothing sees the change.
+                pll_deinit(pll_usb);
+                pll_init(pll_usb, 1, 1476000000, 4, 1);
+                if (!clock_configure(clk_hstx, 0, CLOCKS_CLK_HSTX_CTRL_AUXSRC_VALUE_CLKSRC_PLL_USB,
+                                     369000000, 369000000))
+                {
+                    printf("720p: cannot set clk_hstx to 369 MHz, staying at 480p\n");
+                    pll_deinit(pll_usb);
+                    pll_init(pll_usb, 1, 756000000, 6, 1); // back to 126 MHz
+                    clock_configure(clk_hstx, 0, CLOCKS_CLK_HSTX_CTRL_AUXSRC_VALUE_CLKSRC_PLL_USB,
+                                    126000000, 126000000);
+                    res = HSTX_RES_480P;
+                }
+            }
+            else
+            {
+                printf("720p needs clk_sys at %u MHz with HSTX on PLL_USB (clk_sys %lu Hz), staying at 480p\n",
+                       (unsigned)(HDMI_720P_SYS_KHZ / 1000), (unsigned long)clock_get_hz(clk_sys));
+                res = HSTX_RES_480P;
+            }
+        }
+        hstx_setResolution(res);
+        // The final HSTX clock: 720p changes it after the boot banner, which is
+        // printed before the settings are read.
+        printf("HSTX freq: %lu\n", (unsigned long)(clock_get_hz(clk_hstx) / 1000));
+#endif
+        hstx_init(settings.flags.useDVIModeForHDMI);
+        hstxStarted = true;
+    }
+#endif
+
     void initDVandAudio(int marginTop, int marginBottom, size_t audioBufferSize)
     {
 #if FRENS_LCD_LINES
@@ -2192,8 +2245,7 @@ const char *storage_get_flash_manufacturer_name(uint8_t manufacturerId)
         // Already running when a write into flash showed its progress screen.
         if (!hstxStarted)
         {
-            hstx_init(settings.flags.useDVIModeForHDMI);
-            hstxStarted = true;
+            startHstxOutput();
         }
 #if 0
         // For now use an MCP4822 DAC for audio output
@@ -2250,8 +2302,7 @@ const char *storage_get_flash_manufacturer_name(uint8_t manufacturerId)
         flashProgressVideoStartUs = 0;
         if (!hstxStarted)
         {
-            hstx_init(settings.flags.useDVIModeForHDMI);
-            hstxStarted = true;
+            startHstxOutput();
             flashProgressVideoStartUs = time_us_64();
         }
         flashProgressShown = true;

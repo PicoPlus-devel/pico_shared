@@ -16,6 +16,8 @@ void hstx_di_queue_init(void);
  * @param sample_rate Audio sample rate in Hz (e.g. 44100, 48000)
  */
 void hstx_di_queue_set_sample_rate(uint32_t sample_rate);
+// Scanlines per second of the video mode (video_output_set_resolution), for the audio packet schedule
+void hstx_di_queue_set_line_rate(uint32_t line_rate_hz);
 
 /**
  * Push a pre-encoded Data Island into the queue.
