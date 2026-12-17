@@ -903,9 +903,10 @@ elseif ( HW_CONFIG EQUAL 20 )
     elseif (PICO_BOARD STREQUAL "pico")
         # RP2040: the line engine addresses the panel in landscape rows. LCD_MADCTL is the
         # row-order value that shows the picture of the RP2350 back-end's MADCTL 40 (column
-        # order with LCD_FLIP_Y).
+        # order with LCD_FLIP_Y): 0x60, as photos of the first test builds on the PicoPocket
+        # showed (0xA0 is upside down).
         set(LCD_ROW_MAJOR 1 CACHE BOOL "Address the panel in landscape rows (RP2040 line engine)")
-        set(LCD_MADCTL 0xA0 CACHE STRING "MADCTL in row-major mode: orientation and colour order")
+        set(LCD_MADCTL 0x60 CACHE STRING "MADCTL in row-major mode: orientation and colour order")
         set(LCD_PIXEL_BITS 12 CACHE STRING "Bits per pixel on the LCD bus: 16 or 12")
     else()
         message(FATAL_ERROR "PicoPocket LCD target supports pico, pico2 or pimoroni_pico_plus2_rp2350")

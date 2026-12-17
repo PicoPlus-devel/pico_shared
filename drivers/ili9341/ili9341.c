@@ -322,11 +322,12 @@ static uint8_t init_seq[] = {
     0x55, 1, 0xB0,                         // colour enhancement on
     0x13, 0,                               // NORON
 #elif LCD_ST7789
-    // This panel is also addressed as portrait RAM (MV=0); the existing LCD
-    // scan engine transposes the framebuffer while feeding the DMA in pages.
+    // PicoPocket (HW_CONFIG 20). With a Pico 2 this panel is addressed as portrait RAM (MV=0)
+    // and the scan engine transposes the framebuffer while feeding the DMA in pages; with a Pico
+    // the line engine sends landscape rows (LCD_ROW_MAJOR) of 12-bit pixels (LCD_PIXEL_BITS).
     // Colour inversion (INVON/INVOFF) is a setting: ili9341_init() sends it after this sequence.
     CMD_SLPOUT, 0x80,
-    CMD_PIXFMT, 1, 0x55, // RGB565
+    CMD_PIXFMT, 1, LCD_PIXFMT, // RGB565, or RGB444 for the line engine
     0x13, 0,            // NORON
 #else
     0xEF, 3, 0x03, 0x80, 0x02,
