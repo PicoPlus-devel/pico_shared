@@ -881,7 +881,7 @@ elseif ( HW_CONFIG EQUAL 20 )
     #   LCD     : SPI0 SCK 18, MOSI 19, CS 21, DC 17, RESET 20, backlight 16. No MISO: frames
     #             are sent without the scan line lock of HW_CONFIG 19.
     #   Buttons : to ground, internal pull-ups. Right 2, left 3, up 4, down 5, B 6, A 7,
-    #             Y 8 (Select), X 9 (Start).
+    #             X 9 (top left, Select), Y 8 (top right, Start).
     #   Audio   : PWM on GPIO 15 to the speaker, mono (the Royale adds an amplifier with a
     #             volume wheel and a headphone jack).
     #   SD card : SPI1 SCK 10, MOSI 11, MISO 12, CS 13.
@@ -966,8 +966,8 @@ elseif ( HW_CONFIG EQUAL 20 )
     set(FRENS_PAD_DOWN 5 CACHE STRING "GPIO of the Down button")
     set(FRENS_PAD_B 6 CACHE STRING "GPIO of the B button")
     set(FRENS_PAD_A 7 CACHE STRING "GPIO of the A button")
-    set(FRENS_PAD_SELECT 8 CACHE STRING "GPIO of the Select button") # Y
-    set(FRENS_PAD_START 9 CACHE STRING "GPIO of the Start button")   # X
+    set(FRENS_PAD_SELECT 9 CACHE STRING "GPIO of the Select button") # X, top left
+    set(FRENS_PAD_START 8 CACHE STRING "GPIO of the Start button")   # Y, top right
     set(PICOPOCKET_PWM_AUDIO ON CACHE BOOL "Enable GP15 speaker output")
     if (PICOPOCKET_PWM_AUDIO)
         set(PWM_AUDIO_PIN_L 15 CACHE STRING "GPIO of the left PWM audio channel, -1 = no PWM audio")
