@@ -24,6 +24,49 @@ static bool initialized;
 #define GAIN_ONE 16384
 static volatile int32_t gain_q14 = GAIN_ONE;
 
+#if PWM_AUDIO_PIN_R < 0
+/* One transistor-driven speaker (the PicoPocket's): no duty cycle is held on it while
+   nothing plays. Silence plays at half the duty cycle, so going from one to the other in
+   one step pops. The output ramps instead, along an S-curve (smoothstep) of RAMP_TICKS
+   samples (93 ms at 44.1 kHz), which starts and ends without a corner: down to 0 when the
+   ring runs dry (the producer pauses, as an app does while its menu is open), and up to
+   the first sample queued before playback starts. While it ramps up the ring fills, and
+   the producer's newest samples are dropped once it is three quarters full. */
+#define RAMP_SHIFT 12u
+#define RAMP_TICKS (1u << RAMP_SHIFT)
+static uint32_t duty;      /* the duty cycle written last */
+static uint32_t ramp_from; /* the ramp under way: from this duty cycle ... */
+static uint32_t ramp_to;   /* ... to this one ... */
+static uint32_t ramp_pos;  /* ... RAMP_TICKS samples long, at this sample */
+
+static inline void __not_in_flash_func(write_duty)(uint32_t d)
+{
+    duty = d;
+    pwm_hw->slice[slice_l].cc = (PWM_AUDIO_PIN_L & 1) ? (d << 16) : d;
+}
+
+/* One sample of the ramp to `target`; a new target starts a new ramp from where the
+   output is. */
+static inline void __not_in_flash_func(ramp_tick)(uint32_t target)
+{
+    if (target != ramp_to)
+    {
+        ramp_from = duty;
+        ramp_to = target;
+        ramp_pos = 0;
+    }
+    if (++ramp_pos >= RAMP_TICKS)
+    {
+        write_duty(target);
+        return;
+    }
+    /* smoothstep, Q15: s = x * x * (3 - 2x) */
+    const uint32_t x = ramp_pos << (15u - RAMP_SHIFT);
+    const uint32_t s = ((x * x) >> 15) * (3u * 32768u - 2u * x) >> 15;
+    write_duty((uint32_t)((int32_t)ramp_from + (((int32_t)(ramp_to - ramp_from) * (int32_t)s) >> 15)));
+}
+#endif
+
 static void __not_in_flash_func(pwm_audio_irq)(void)
 {
     pwm_clear_irq(slice_l);
@@ -31,22 +74,34 @@ static void __not_in_flash_func(pwm_audio_irq)(void)
     uint32_t fill = wr_idx - r;
     if (!playing)
     {
+#if PWM_AUDIO_PIN_R < 0
+        /* Ramp to the sample that playback starts with, or to 0 while nothing is queued. */
+        const uint32_t target = fill ? (ring[r & RING_MASK] & 0xffffu) : 0;
+        if (duty != target)
+        {
+            ramp_tick(target);
+            return;
+        }
+#endif
         if (fill < RING_SIZE / 2)
             return;                     /* keep holding the last value */
         playing = true;
     }
     if (fill == 0)
     {
+        /* Stereo jack: holds the last value. One speaker: ramps down to 0 from the next
+           sample on (above), a new ramp from the last sample played. */
         playing = false;
 #if PWM_AUDIO_PIN_R < 0
-        // Do not hold a nonzero duty cycle on the transistor-driven speaker
-        // when the producer pauses or we are waiting for the first samples.
-        pwm_hw->slice[slice_l].cc = 0;
+        ramp_to = UINT32_MAX;
 #endif
         return;
     }
     uint32_t v = ring[r & RING_MASK];
     rd_idx = r + 1;
+#if PWM_AUDIO_PIN_R < 0
+    duty = v & 0xffffu;
+#endif
     /* One write sets both channels of each slice. The other channel of each
        slice drives a pin that is not in PWM function, so it has no effect. */
     const uint32_t swapped = (v << 16) | (v >> 16);
@@ -127,6 +182,11 @@ void pwm_audio_init(uint32_t sample_rate)
     gpio_put(PWM_AUDIO_SMPS_PIN, 1);
 #endif
     wrap_top = clock_get_hz(clk_sys) / sample_rate - 1;
+#if PWM_AUDIO_PIN_R < 0
+    duty = ramp_from = 0; /* the level set below */
+    ramp_to = UINT32_MAX; /* no ramp yet */
+    ramp_pos = 0;
+#endif
     slice_l = pwm_gpio_to_slice_num(PWM_AUDIO_PIN_L);
 #if PWM_AUDIO_PIN_R >= 0
     slice_r = pwm_gpio_to_slice_num(PWM_AUDIO_PIN_R);
