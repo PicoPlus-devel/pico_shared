@@ -16,7 +16,10 @@
  * between the HDMI audio clock and clk_sys. That band must be wider than the
  * largest burst a producer pushes at once: several emulators push a whole
  * frame (882 samples at 50 Hz), hence a 2048-frame ring.
- * When no samples arrive (menu, pause) the output holds the last value.
+ * When no samples arrive (menu, pause) the stereo jack holds the last value. A single
+ * speaker (PWM_AUDIO_PIN_R < 0, the PicoPocket's) gets no duty cycle while nothing plays:
+ * its output ramps down to 0, and back up to the sound's level before playback starts
+ * again, along a 93 ms S-curve each way, so that neither pops.
  *
  * Volume: pwm_audio_set_volume() takes the Volume setting (settings.volumeLevel,
  * -63..+23 in dB steps, the scale of the Fruit Jam DAC). Level 16, the default,
