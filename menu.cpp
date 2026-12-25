@@ -371,6 +371,10 @@ static bool isArtWorkEnabled()
         // directory itself - present only when a pack has been installed.
         snprintf(PATH, sizeof(PATH), "/Metadata/%s/Images/160", emulator);
         break;
+    case FrensSettings::emulators::NGP:
+        // As for the TI-99/4A: the image directory itself, present only with a pack installed.
+        snprintf(PATH, sizeof(PATH), "/Metadata/%s/Images/160", emulator);
+        break;
     default:
         return false;
     }
@@ -546,29 +550,24 @@ void RomSelect_DrawLine(int line, int selectedRow, int pixelsToSkip = 0)
 {
     WORD fgcolor, bgcolor;
 
+    // The text keeps to the same columns next to an image as below it. The image can end inside
+    // a column: that cell is drawn from there on.
+    pixelsToSkip %= SCREENWIDTH;
     auto pixelRow = WorkLineRom + pixelsToSkip;
-    // The text after an image starts at the image's edge, not on a cell boundary, so the last
-    // cell is cut at the screen edge: it is drawn aside and only its visible part copied. Drawn
-    // in place it ran up to 7 pixels past the line: unseen on DVI (spare room after the line),
-    // but on the RP2040 LCD into the next line buffer and, from the last one, into the panel
-    // driver's settings.
-    const int cutPixels = (pixelsToSkip % SCREENWIDTH) % FONT_CHAR_WIDTH;
-    WORD lastCell[FONT_CHAR_WIDTH];
+    int firstBit = pixelsToSkip % FONT_CHAR_WIDTH;
     const WORD marginColor = NesMenuPalette[s_marginColor];
     // Row of the logical grid; out of range on the blank overscan rows.
     int row = line / FONT_CHAR_HEIGHT - s_rowOffset;
     bool rowInGrid = row >= 0 && row < SCREEN_ROWS;
 
     // calculate first char column index from pixelstoskip
-    auto firstCharColumnIndex = (pixelsToSkip % SCREENWIDTH) / FONT_CHAR_WIDTH;
-    for (auto i = firstCharColumnIndex; i < MAX_SCREEN_COLS; ++i)
+    auto firstCharColumnIndex = pixelsToSkip / FONT_CHAR_WIDTH;
+    for (auto i = firstCharColumnIndex; i < MAX_SCREEN_COLS; ++i, firstBit = 0)
     {
-        if (cutPixels && i == MAX_SCREEN_COLS - 1)
-            pixelRow = lastCell;
         int col = i - s_colOffset;
         if (!rowInGrid || col < 0 || col >= SCREEN_COLS)
         {
-            for (auto bit = 0; bit < 8; bit++)
+            for (auto bit = firstBit; bit < 8; bit++)
             {
                 *pixelRow++ = marginColor;
             }
@@ -591,7 +590,8 @@ void RomSelect_DrawLine(int line, int selectedRow, int pixelsToSkip = 0)
 
         int rowInChar = line % FONT_CHAR_HEIGHT;
         char fontSlice = getcharslicefrom8x8font(c, rowInChar); // font_8x8[(c - FONT_FIRST_ASCII) + (rowInChar)*FONT_N_CHARS];
-        for (auto bit = 0; bit < 8; bit++)
+        fontSlice >>= firstBit;
+        for (auto bit = firstBit; bit < 8; bit++)
         {
             if (fontSlice & 1)
             {
@@ -605,9 +605,6 @@ void RomSelect_DrawLine(int line, int selectedRow, int pixelsToSkip = 0)
             pixelRow++;
         }
     }
-    if (cutPixels)
-        memcpy(WorkLineRom + SCREENWIDTH - (FONT_CHAR_WIDTH - cutPixels), lastCell,
-               (FONT_CHAR_WIDTH - cutPixels) * sizeof(WORD));
     return;
 }
 
@@ -2263,6 +2260,60 @@ void screenSaver()
 // #define ARTFILERGB "/ART/output_RGB555.rgb"
 
 #define DESC_SIZE 1024
+// The first word of text that putText(), which wraps it at cols, does not get into this many
+// rows, or nullptr when all of it fits.
+static char *firstWordCut(char *text, int cols, int rows)
+{
+    int x = 0, y = 0;
+    while (*text)
+    {
+        int len = 0;
+        while (text[len] && !isspace(text[len]))
+            len++;
+        if (x && x + len > cols)
+        {
+            x = 0;
+            y++;
+        }
+        if (y >= rows || (y == rows - 1 && x + len > cols))
+            return text;
+        text += len;
+        x += len;
+        if (*text)
+        {
+            while (isspace(*text))
+                text++;
+            if (++x >= cols)
+            {
+                x = 0;
+                y++;
+            }
+        }
+    }
+    return nullptr;
+}
+
+// Shortens text to this many rows, with three dots at its end
+static void shortenText(char *text, int cols, int rows)
+{
+    char *end;
+    while ((end = firstWordCut(text, cols, rows)) != nullptr && end > text)
+    {
+        // The dots replace the word before the first one that does not fit, unless they fit behind it
+        while (end > text && isspace(end[-1]))
+            end--;
+        char *word = end;
+        while (word > text && !isspace(word[-1]))
+            word--;
+        strcpy(end, "...");
+        if (firstWordCut(text, cols, rows) == nullptr || word == text)
+            return;
+        while (word > text && isspace(word[-1]))
+            word--;
+        strcpy(word, "...");
+    }
+}
+
 /// @brief Show artwork for a given game
 /// @param crc The CRC32 checksum of the game
 /// @return 0: Do nothing, 1: start game, 2: start screensaver
@@ -2395,8 +2446,18 @@ int showartwork(uint32_t crc, FSIZE_t romsize)
     {
         snprintf(info, sizeof(info), "%c%c-%c%c%c%c", releaseDate[4], releaseDate[5], releaseDate[0], releaseDate[1], releaseDate[2], releaseDate[3]);
     }
+    else
+    {
+        info[0] = '\0';
+    }
     // printf("Release date: %s\n", releaseDate);
-    putText(0, height == 0 ? 9 : 20, desc, settings.fgcolor, settings.bgcolor, true);
+    // The start of the description; SELECT shows all of it
+    const int descRow = height == 0 ? 9 : 20;
+    char *start = (char *)Frens::f_malloc(DESC_SIZE + 4);
+    strcpy(start, desc);
+    shortenText(start, SCREEN_COLS, SCREEN_ROWS - descRow);
+    putText(0, descRow, start, settings.fgcolor, settings.bgcolor, true);
+    Frens::f_free(start);
     auto firstCharColumnIndex = ((width % SCREENWIDTH) / FONT_CHAR_WIDTH) + 1;
     putText(firstCharColumnIndex, 0, gamename, settings.fgcolor, settings.bgcolor, true, firstCharColumnIndex);
     putText(firstCharColumnIndex, 3, "Genre:", settings.fgcolor, settings.bgcolor, true, firstCharColumnIndex);
@@ -4886,6 +4947,12 @@ int showSettingsMenu(bool calledFromGame)
             case MenuSettingsIndex::MOPT_BORDER_MODE:
             {
                 label = "Border Mode";
+                if (FrensSettings::getEmulatorType() == FrensSettings::emulators::NGP)
+                {
+                    // No random borders: the console, or the bezel of the game
+                    value = working.flags.borderMode == FrensSettings::DEFAULTBORDER ? "Neo Geo Pocket Console" : "Game-Specific";
+                    break;
+                }
                 switch (working.flags.borderMode)
                 {
                 case FrensSettings::DEFAULTBORDER:
@@ -5622,6 +5689,11 @@ int showSettingsMenu(bool calledFromGame)
                     }
                     case MOPT_BORDER_MODE:
                     {
+                        if (FrensSettings::getEmulatorType() == FrensSettings::emulators::NGP)
+                        {
+                            working.flags.borderMode = working.flags.borderMode == FrensSettings::DEFAULTBORDER ? FrensSettings::THEMEDBORDER : FrensSettings::DEFAULTBORDER;
+                            break;
+                        }
                         if (right)
                         {
                             working.flags.borderMode = (working.flags.borderMode + 1) % 3;
