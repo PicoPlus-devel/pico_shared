@@ -1739,6 +1739,80 @@ static void ctDrawSourceRow(int row, int src, int active, const char *status)
     putText(1, row, line, (src == active) ? CGREEN : settings.fgcolor, settings.bgcolor);
 }
 
+#if FRENS_GFX_MENU
+// The controller test as a drawn pad, in the panel of the settings and like those over a running
+// game. In a function of its own, so its texts are not on the stack below the settings menu.
+static void __attribute__((noinline)) gfxControllerTest(const uint16_t cur[CT_SRC_COUNT], const bool seen[CT_SRC_COUNT],
+                                                        int active, uint8_t padType, int hold, int32_t mousePos[2][2])
+{
+    MenuGfx::PadTest t = {};
+    char testing[48], extra[2][24];
+    t.testing = "Press any button on a controller";
+    t.active = -1;
+    auto add = [&](int src, const char *status) {
+        if (src == active)
+            t.active = t.count;
+        t.sources[t.count++] = {ctSrcNames[src], status, nullptr, cur[src] != 0};
+    };
+    // A port of the board: what is on it, and at the right the 16 bits as they came off the data
+    // line (see below) or what a mouse does
+    auto addPort = [&](int port) {
+        const bool mouse = nespad_padtype[port] == NESPAD_TYPE_MOUSE;
+        extra[port][0] = 0;
+        add(CT_SRC_GPIO1 + port, mouse ? "Mouse" : seen[CT_SRC_GPIO1 + port] ? "input seen" : "no input");
+#if NESPAD_SNES_MOUSE && NES_PIN_CLK != -1
+        if (mouse)
+        {
+            mousePos[port][0] += nespad_mouse[port].dx;
+            mousePos[port][1] += nespad_mouse[port].dy;
+            nespad_mouse[port].dx = nespad_mouse[port].dy = 0;
+            snprintf(extra[port], sizeof(extra[port]), "%c %c  X%+05d Y%+05d", (nespad_mouse[port].buttons & 1) ? 'L' : '-',
+                     (nespad_mouse[port].buttons & 2) ? 'R' : '-', (int)mousePos[port][0], (int)mousePos[port][1]);
+        }
+        else
+            mousePos[port][0] = mousePos[port][1] = 0;
+#endif
+        if (!mouse && active == CT_SRC_GPIO1 + port)
+            snprintf(extra[port], sizeof(extra[port]), "sent %04X hex", nespad_raw_ext[port]);
+        t.sources[t.count - 1].extra = extra[port];
+    };
+#if NES_PIN_CLK != -1
+    addPort(0);
+#endif
+#if NES_PIN_CLK_1 != -1
+    addPort(1);
+#endif
+    add(CT_SRC_USB1, ctUsbStatus(0));
+    add(CT_SRC_USB2, ctUsbStatus(1));
+#if WII_PIN_SDA >= 0 and WII_PIN_SCL >= 0
+    add(CT_SRC_WII, wiipad_is_connected() ? "connected" : "not detected");
+#endif
+    if (active >= 0)
+    {
+        const bool port = active == CT_SRC_GPIO1 || active == CT_SRC_GPIO2;
+        snprintf(testing, sizeof(testing), "%s: %s", ctSrcNames[active],
+                 port ? ctPadTypeName(padType) : active == CT_SRC_WII ? "Wii Classic" : ctUsbStatus(active - CT_SRC_USB1));
+        t.testing = testing;
+        t.down = cur[active];
+        if (port && padType == NESPAD_TYPE_UNKNOWN)
+            t.note = "Press A,X,L,R to detect a SNES pad"; // see showControllerTestScreen()
+    }
+    // As ctLabel(): the two buttons that every pad has go by their NES names until it is a SNES pad
+    const bool snes = active < 0 || padType == NESPAD_TYPE_SNES;
+    t.eight = active >= 0 && padType == NESPAD_TYPE_NES;
+    t.face[0] = snes ? "B" : "A";
+    t.face[1] = snes ? "Y" : "B";
+    t.face[2] = "A";
+    t.face[3] = "X";
+    t.hold = hold;
+    t.keys = "SELECT+UP Hold 2 seconds to exit";
+    int x0, y0, x1, y1;
+    MenuGfx::settingsBox(x0, y0, x1, y1);
+    gfxBox(x0, y0, x1, y1);
+    MenuGfx::drawPadTest(t, gfxPaint());
+}
+#endif
+
 static void showControllerTestScreen()
 {
     constexpr int exitHoldFrames = 120; // 2 s at 60 fps
@@ -1784,6 +1858,19 @@ static void showControllerTestScreen()
 
         uint8_t padType = (active >= 0) ? ctSourceType(active) : NESPAD_TYPE_UNKNOWN;
 
+#if FRENS_GFX_MENU
+        if (Frens::Video::fbActive())
+        {
+#if NESPAD_SNES_MOUSE && NES_PIN_CLK != -1
+            gfxControllerTest(cur, seen, active, padType, holdFrames * 100 / exitHoldFrames, mousePos);
+#else
+            gfxControllerTest(cur, seen, active, padType, holdFrames * 100 / exitHoldFrames, nullptr);
+#endif
+            drawAllLines(-1);
+            Menu_LoadFrame();
+            continue;
+        }
+#endif
         ClearScreen(settings.bgcolor);
         const char *title = "-- Controller Test --";
         putText(centerColClamped(strlen(title)), 0, title, settings.fgcolor, settings.bgcolor);

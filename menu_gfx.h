@@ -225,6 +225,27 @@ namespace MenuGfx
     void drawSettings(const Settings &s, Paint paint); // all but the rows
     void drawSetting(const Settings &s, int index, const Setting &set, Paint paint); // when on the page
 
+    // ---- the controller test --------------------------------------------------------------
+
+    struct PadTest // in the box of the settings
+    {
+        const char *testing; // under the title: which controller this is
+        const char *note;    // under the pad; nullptr: none
+        bool eight;          // a NES pad, which has 8 buttons
+        const char *face[4]; // the names of the bottom, left, right and top button
+        uint16_t down;       // held now, from bit 0 as a SNES pad sends them: bottom, left, SELECT,
+                             // START, up, down, left, right, right button, top button, L, R
+        int hold;            // 0-100: how long the buttons to leave with are held
+        struct Source
+        {
+            const char *name, *status, *extra; // extra: at the right, nullptr: none
+            bool down;                         // one of its buttons is held
+        } sources[5];
+        int count, active; // active: the one shown, -1: none yet
+        const char *keys;
+    };
+    void drawPadTest(const PadTest &t, Paint paint);
+
     // ---- messages -------------------------------------------------------------------------
 
     struct Message

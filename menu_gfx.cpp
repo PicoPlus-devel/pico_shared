@@ -1041,6 +1041,131 @@ namespace MenuGfx
         }
     }
 
+    // ---- the controller test ----------------------------------------------------------------
+
+    static void disc(int cx, int cy, int radius, frens_pixel_t c)
+    {
+        const int dy = s_y - cy;
+        if (dy < -radius || dy > radius)
+            return;
+        int half = radius;
+        while (half * half + dy * dy > radius * radius + radius)
+            half--;
+        fill(cx - half, cx + half + 1, c);
+    }
+
+    // One arm of the cross. dx, dy: where it points
+    static void padArm(int cx, int cy, int dx, int dy, frens_pixel_t arm, frens_pixel_t arrow)
+    {
+        constexpr int HALF = 6, LONG = 20;
+        const int row = s_y - cy, side = row < 0 ? -row : row;
+        if (dx)
+        {
+            if (side > HALF)
+                return;
+            fill(dx < 0 ? cx - LONG : cx + HALF + 1, dx < 0 ? cx - HALF : cx + LONG + 1, arm);
+            if (side <= 3) // the arrow, its point outwards
+                fill(dx < 0 ? cx - 17 + side : cx + 13, dx < 0 ? cx - 12 : cx + 18 - side, arrow);
+            return;
+        }
+        const int out = row * dy; // distance from the middle
+        if (out <= HALF || out > LONG)
+            return;
+        fill(cx - HALF, cx + HALF + 1, arm);
+        if (out >= 13 && out <= 17)
+        {
+            const int half = 17 - out < 3 ? 17 - out : 3;
+            fill(cx - half, cx + half + 1, arrow);
+        }
+    }
+
+    void drawPadTest(const PadTest &t, Paint paint)
+    {
+        const frens_pixel_t *ink = paint == Paint::GLASS ? s_glassInk : s_ink;
+        int x0, y0, x1, y1;
+        settingsBox(x0, y0, x1, y1);
+        constexpr int R = 36, FACE = 16, ROW = 11;
+        const int body = y0 + SET_HEAD, in0 = x0 + 8, in1 = x1 - 8, mid = (x0 + x1) / 2;
+        const int cy = body + 61, left = in0 + R, right = in1 - R - 1;      // the middle of its two halves
+        const int crossX = t.eight ? in0 + 34 : left, sources = cy + R + 16; // the first row
+        const int rule = y1 - 15;
+        auto held = [&](int bit) { return (t.down >> bit & 1) != 0; };
+        auto fillOf = [&](int bit) { return held(bit) ? ink[ACCENT] : ink[BG]; };
+        auto textOf = [&](int bit) { return held(bit) ? ink[ON_ACCENT] : ink[TEXT]; };
+        auto button = [&](int x, int y, int radius, int bit, const char *name) {
+            disc(x, y, radius, fillOf(bit));
+            textCentre(x - 16, y - 4, x + 17, name, textOf(bit));
+        };
+
+        for (s_y = y0; s_y < y1; s_y++)
+        {
+            frame(x0, y0, x1, y1 - y0, 0, ink[LINE], ink[PANEL]);
+            bigText(in0, y0 + 4, in1, "Controller Test", -1, ink[TEXT]);
+            rect(x0 + 1, body - 3, x1 - 1, 1, ink[ACCENT]);
+            text(in0, body + 2, in1, t.testing, t.active < 0 ? ink[STAR] : ink[TEXT]);
+
+            if (t.eight)
+                frame(in0, cy - R + 3, in1, 2 * R - 6, 3, ink[SOFT], ink[LINE]);
+            else
+            {
+                for (int i = 0; i < 2; i++) // L and R, behind the pad
+                {
+                    const int x = i ? right : left;
+                    frame(x - 26, cy - R - 10, x + 27, 24, 3, ink[SOFT], fillOf(10 + i));
+                    textCentre(x - 26, cy - R - 8, x + 27, i ? "R" : "L", textOf(10 + i));
+                }
+                for (int edge = 0; edge < 2; edge++)
+                {
+                    const frens_pixel_t c = edge ? ink[LINE] : ink[SOFT];
+                    disc(left, cy, R - edge, c);
+                    disc(right, cy, R - edge, c);
+                    rect(left, cy - 28 + edge, right + 1, 52 - 2 * edge, c);
+                }
+            }
+            rect(crossX - 6, cy - 6, crossX + 7, 13, ink[BG]);
+            padArm(crossX, cy, 0, -1, fillOf(4), textOf(4));
+            padArm(crossX, cy, 0, 1, fillOf(5), textOf(5));
+            padArm(crossX, cy, -1, 0, fillOf(6), textOf(6));
+            padArm(crossX, cy, 1, 0, fillOf(7), textOf(7));
+            for (int i = 0; i < 2; i++)
+            {
+                const int x = mid - 3 + (i ? 24 : -24);
+                textCentre(x - 24, cy - 8, x + 25, i ? "START" : "SELECT", ink[TEXT]);
+                box(x - 13, cy + 4, x + 14, 9, 3, fillOf(2 + i));
+            }
+            if (t.eight)
+            {
+                button(in1 - 48, cy + 8, 11, 1, t.face[1]);
+                button(in1 - 20, cy + 8, 11, 0, t.face[0]);
+            }
+            else
+            {
+                button(right, cy + FACE, 9, 0, t.face[0]);
+                button(right - FACE, cy, 9, 1, t.face[1]);
+                button(right + FACE, cy, 9, 8, t.face[2]);
+                button(right, cy - FACE, 9, 9, t.face[3]);
+            }
+            textCentre(in0, cy + R + 4, in1, t.note, ink[STAR]);
+
+            for (int i = 0; i < t.count; i++)
+            {
+                const PadTest::Source &s = t.sources[i];
+                const int top = sources + i * ROW;
+                if (!inRow(top - 1, ROW))
+                    continue;
+                const frens_pixel_t c = i == t.active ? ink[TEXT] : ink[SOFT];
+                disc(in0 + 3, top + 3, 3, s.down ? ink[ACCENT] : ink[LINE]);
+                text(in0 + 12, top, in0 + 54, s.name, c);
+                text(in0 + 56, top, s.extra ? in1 - textWidth(s.extra) - 6 : in1, s.status, c);
+                textRight(in0 + 56, top, in1, s.extra, c);
+            }
+            rect(in0, rule, in1, 3, t.hold ? ink[SOFT] : ink[LINE]);
+            rect(in0, rule, in0 + (in1 - in0) * t.hold / 100, 3, ink[ACCENT]);
+            keyLine(in0, y1 - 11, in1, t.keys, ink[STAR], ink[paint == Paint::GLASS ? TEXT : SOFT]);
+            copyLine(x0, x1, paint);
+        }
+    }
+
     // ---- writing a game into flash -------------------------------------------------------------
     void drawProgress(const Progress &p, bool all)
     {
