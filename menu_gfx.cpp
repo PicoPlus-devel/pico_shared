@@ -103,35 +103,53 @@ namespace MenuGfx
         uint8_t left, advance;
     };
 
+    // The letters' left edge and advance in the 8x8 font, packed as left << 4 | advance: in flash,
+    // so that it takes no RAM. The PC tools check it against the font (glyphTableOk()).
+    static const uint8_t glyphTable[FONT_N_CHARS] = {
+        0x04, 0x15, 0x16, 0x08, 0x07, 0x08, 0x08, 0x04, 0x15, 0x15, 0x09, 0x07, 0x14, 0x07, 0x23, 0x08,
+        0x07, 0x07, 0x07, 0x07, 0x07, 0x07, 0x07, 0x07, 0x07, 0x07, 0x23, 0x14, 0x06, 0x07, 0x16, 0x07,
+        0x08, 0x07, 0x08, 0x08, 0x08, 0x08, 0x08, 0x08, 0x07, 0x15, 0x08, 0x08, 0x08, 0x08, 0x08, 0x08,
+        0x08, 0x07, 0x08, 0x07, 0x07, 0x07, 0x07, 0x08, 0x08, 0x07, 0x08, 0x15, 0x08, 0x15, 0x08, 0x09,
+        0x24, 0x08, 0x08, 0x07, 0x08, 0x07, 0x07, 0x08, 0x08, 0x15, 0x07, 0x08, 0x15, 0x08, 0x07, 0x07,
+        0x08, 0x08, 0x08, 0x07, 0x16, 0x08, 0x07, 0x08, 0x08, 0x07, 0x07, 0x07, 0x33, 0x07, 0x08,
+    };
+
     static Glyph glyphOf(char ch, int &code)
     {
-        static Glyph table[FONT_N_CHARS]; // advance 0: not looked at yet
         code = (unsigned char)ch;
         if (code < FONT_FIRST_ASCII || code >= FONT_FIRST_ASCII + FONT_N_CHARS)
             code = ' ';
-        Glyph &g = table[code - FONT_FIRST_ASCII];
-        if (!g.advance)
+        const uint8_t g = glyphTable[code - FONT_FIRST_ASCII];
+        return {(uint8_t)(g >> 4), (uint8_t)(g & 15)};
+    }
+
+#ifdef MENU_GFX_HOST
+    // Works the table out from the font, and prints it when the one above is not the same
+    bool glyphTableOk()
+    {
+        uint8_t t[FONT_N_CHARS];
+        bool ok = true;
+        for (int i = 0; i < FONT_N_CHARS; i++)
         {
+            const int code = FONT_FIRST_ASCII + i;
             unsigned bits = 0;
             for (int r = 0; r < FONT_CHAR_HEIGHT; r++)
                 bits |= (unsigned char)getcharslicefrom8x8font((char)code, r);
-            if (code >= '0' && code <= '9') // figures keep one width, so numbers do not dance
-                g = {0, 7};
-            else if (!bits)
-                g = {0, 4};
-            else
-            {
-                int l = 0, r = 7;
-                while (!(bits & (1u << l)))
-                    l++;
-                while (!(bits & (1u << r)))
-                    r--;
-                g.advance = (uint8_t)(r - l + 2);
-                g.left = (uint8_t)l;
-            }
+            int l = 0, r = 7;
+            while (bits && !(bits & (1u << l)))
+                l++;
+            while (bits && !(bits & (1u << r)))
+                r--;
+            t[i] = code >= '0' && code <= '9' ? 7 // figures keep one width, so numbers do not dance
+                   : !bits                    ? 4
+                                              : l << 4 | (r - l + 2);
+            ok = ok && t[i] == glyphTable[i];
         }
-        return g;
+        for (int i = 0; !ok && i < FONT_N_CHARS; i++)
+            printf("%s0x%02X,%s", i % 16 ? " " : "        ", t[i], i % 16 == 15 || i == FONT_N_CHARS - 1 ? "\n" : "");
+        return ok;
     }
+#endif
 
     int textWidth(const char *s, int n)
     {

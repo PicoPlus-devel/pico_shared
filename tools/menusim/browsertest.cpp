@@ -154,8 +154,15 @@ static uint32_t crcOfFile(const std::string &path)
     return update_crc32(0, v.data() + crcOffset, (UINT)(n - crcOffset));
 }
 
+namespace MenuGfx { bool glyphTableOk(); }
+
 int main(int argc, char **argv)
 {
+    if (!MenuGfx::glyphTableOk())
+    {
+        printf("FAIL: glyphTable in menu_gfx.cpp does not match the font, it should be the one above\n");
+        return 1;
+    }
     if (argc < 5)
         return 1;
     host.card = argv[1];

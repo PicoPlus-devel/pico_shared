@@ -2321,6 +2321,17 @@ static void gfxPlayTune(introtune::Tune *tune)
         return;
     }
 #endif
+#if FRENS_LCD && !EXT_AUDIO_IS_ENABLED && PWM_AUDIO_IS_ENABLED
+    // The PWM speaker is the only output (PicoPocket) and audioFreeSamples() does not know its
+    // ring: it would hand over more than is played, and pwm_audio_push() drops the rest. Filled
+    // to just below the level where that starts, as volumetune.cpp does.
+    for (int n = (int)(PWM_AUDIO_RING_FRAMES * 3 / 4 - 32) - (int)pwm_audio_queued_frames(); n > 0; n--)
+    {
+        const int16_t s = tune ? tune->nextSample() : 0;
+        pwm_audio_push(s, s);
+    }
+    return;
+#endif
     Frens::Video::audioWrite(Frens::Video::audioFreeSamples(),
                              [&](int &l, int &r) __attribute__((always_inline)) { l = r = tune ? tune->nextSample() : 0; });
 }
