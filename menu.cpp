@@ -2325,6 +2325,23 @@ static void gfxPlayTune(introtune::Tune *tune)
                              [&](int &l, int &r) __attribute__((always_inline)) { l = r = tune ? tune->nextSample() : 0; });
 }
 
+// TinyUSB waits with this when it finds a controller, up to 450 ms at a time and from tuh_task(),
+// so nothing else runs. The sound output holds a few hundredths of a second: without the tune
+// being fed here it dropped out on an LCD, where it plays while the controllers are being found.
+static introtune::Tune *s_tuneNow = nullptr; // the one playing
+extern "C" void tusb_time_delay_ms_api(uint32_t ms) // weak in tusb.c, where it only sleeps
+{
+    const absolute_time_t until = make_timeout_time_ms(ms);
+#if !USE_SPI_AUDIO // which takes a fixed number of samples per frame
+    while (s_tuneNow && !time_reached(until))
+    {
+        gfxPlayTune(s_tuneNow);
+        sleep_ms(1);
+    }
+#endif
+    sleep_until(until);
+}
+
 // A monitor needs a few seconds before it shows the picture, and is silent until then. It does
 // not tell when it is ready; 4 s was chosen by ear on HW_CONFIG 2 (3.5 s was a little early). An LCD is there at once.
 #if FRENS_HDMI || FRENS_VIDEO_PICODVI
@@ -2348,6 +2365,7 @@ static void gfxSplashScreen()
     {
         Menu_LoadFrame();
         playing = playing || Frens::videoRunningUs() >= INTRO_TUNE_US;
+        s_tuneNow = playing ? &tune : nullptr;
         // Silence until then, as real samples: the silence the HSTX driver sends by itself has no
         // channel status, and a strict TV may keep its sound off until it gets that.
         gfxPlayTune(playing ? &tune : nullptr);
@@ -2360,6 +2378,7 @@ static void gfxSplashScreen()
         Menu_LoadFrame();
         gfxPlayTune(&tune);
     }
+    s_tuneNow = nullptr;
 }
 #endif
 
@@ -6259,22 +6278,19 @@ int showSettingsMenu(bool calledFromGame)
                     }
                     else switch (optIndex)
                     {
+                    // LEFT/RIGHT also reach these three via the OR-list above. Only A acts: a slip
+                    // of the thumb must not end or reset the game.
                     case MOPT_EXIT_GAME:
-                    {
-                        rval = 3; // exit to main menu
-                        exitMenu = true;
-                        break;
-                    }
                     case MOPT_SAVE_RESTORE_STATE:
+                    case MOPT_RESET_GAME:
                     {
-                        rval = 4; // save/restore state
-                        exitMenu = true;
-                        break;
-                    }
-                     case MOPT_RESET_GAME:
-                    {
-                        rval = 5; // reset game
-                        exitMenu = true;
+                        if (pad & A)
+                        {
+                            rval = optIndex == MOPT_EXIT_GAME            ? 3  // exit to main menu
+                                   : optIndex == MOPT_SAVE_RESTORE_STATE ? 4  // save/restore state
+                                                                         : 5; // reset game
+                            exitMenu = true;
+                        }
                         break;
                     }
                     case MOPT_CONTROLLER_TEST:
