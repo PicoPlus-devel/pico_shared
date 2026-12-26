@@ -2013,6 +2013,25 @@ static void showControllerTestScreen()
 #if FRENS_USB_MSC
 static void showLoadingScreen(const char *message, int framesToWait); // defined below
 
+#if FRENS_GFX_MENU
+static void __attribute__((noinline)) gfxUsbDrive(bool mounted, bool asleep, int step, const char *button)
+{
+    using U = MenuGfx::UsbDrive;
+    char keys[24];
+    snprintf(keys, sizeof(keys), "%s Exit", button);
+    U u = {mounted ? asleep ? U::ASLEEP : U::MOUNTED : U::WAITING, step, nullptr, nullptr, nullptr, keys};
+    u.status = asleep ? "The computer is asleep" : mounted ? "The SD card is on your computer" : "Waiting for the computer...";
+    u.text = mounted ? "Copy or delete files, then eject the drive on your computer." : "Connect the USB port to a PC.";
+#if !CFG_TUH_RPI_PIO_USB
+    u.note = "USB controllers are off for now";
+#endif
+    int x0, y0, x1, y1;
+    MenuGfx::settingsBox(x0, y0, x1, y1);
+    gfxBox(x0, y0, x1, y1);
+    MenuGfx::drawUsbDrive(u, gfxPaint());
+}
+#endif
+
 // USB drive mode: hand the SD card to a PC as a mass storage device and sit
 // here until the host lets go or the user presses B. Rom browser only - the
 // settings menu never offers this entry when it was opened from a game.
@@ -2037,9 +2056,18 @@ static bool showUsbDriveScreen()
     // uninitialised buffer there showed a bare ": continue : back".
     getButtonLabels(buttonLabel1, buttonLabel2);
 
-    ClearScreen(settings.bgcolor);
-    drawAllLines(-1);
-    Menu_LoadFrame();
+#if FRENS_GFX_MENU
+    const bool gfx = Frens::Video::fbActive(); // a panel, with the rom browser around it
+    int shown = -1;
+#else
+    constexpr bool gfx = false;
+#endif
+    if (!gfx)
+    {
+        ClearScreen(settings.bgcolor);
+        drawAllLines(-1);
+        Menu_LoadFrame();
+    }
 
 #if FRENS_VIDEO_PICODVI
     // Line-buffer DVI (no framebuffer, i.e. RP2040): core0 has to hand the DVI
@@ -2141,49 +2169,63 @@ static bool showUsbDriveScreen()
 
         bool mounted = Frens::usbMscHostConnected();
 
-        ClearScreen(settings.bgcolor);
-        const char *title = "-- USB Drive Mode --";
-        putText(centerColClamped(strlen(title)), 0, title, settings.fgcolor, settings.bgcolor);
-
-        if (mounted)
+#if FRENS_GFX_MENU
+        if (gfx)
         {
-            const char *l1 = Frens::usbMscHostSuspended()
-                                 ? "SD card is mounted (computer asleep)."
-                                 : "SD card is mounted on your computer.";
-            const char *l2 = "Copy or delete files, then eject the";
-            const char *l3 = "drive on your computer.";
-            putText(centerColClamped(strlen(l1)), 8, l1, settings.fgcolor, settings.bgcolor);
-            putText(centerColClamped(strlen(l2)), 10, l2, settings.fgcolor, settings.bgcolor);
-            putText(centerColClamped(strlen(l3)), 11, l3, settings.fgcolor, settings.bgcolor);
+            // Drawn when it changes only: the time goes to USB
+            const int step = mounted ? 0 : (Frens::time_ms() - started) / 400 % 4;
+            const int now = mounted ? 4 + Frens::usbMscHostSuspended() : step;
+            if (now != shown)
+                gfxUsbDrive(mounted, now == 5, step, buttonLabel2);
+            shown = now;
         }
         else
+#endif
         {
-            const char *l1 = "Connect the USB port to a computer.";
-            const char *l2 = "Waiting for the computer...";
-            putText(centerColClamped(strlen(l1)), 8, l1, settings.fgcolor, settings.bgcolor);
-            putText(centerColClamped(strlen(l2)), 10, l2, settings.fgcolor, settings.bgcolor);
-        }
+            ClearScreen(settings.bgcolor);
+            const char *title = "-- USB Drive Mode --";
+            putText(centerColClamped(strlen(title)), 0, title, settings.fgcolor, settings.bgcolor);
 
-        snprintf(line, sizeof(line), "Eject on the computer, or press %s.", buttonLabel2);
-        putText(centerColClamped(strlen(line)), 15, line, settings.fgcolor, settings.bgcolor);
+            if (mounted)
+            {
+                const char *l1 = Frens::usbMscHostSuspended()
+                                     ? "SD card is mounted (computer asleep)."
+                                     : "SD card is mounted on your computer.";
+                const char *l2 = "Copy or delete files, then eject the";
+                const char *l3 = "drive on your computer.";
+                putText(centerColClamped(strlen(l1)), 8, l1, settings.fgcolor, settings.bgcolor);
+                putText(centerColClamped(strlen(l2)), 10, l2, settings.fgcolor, settings.bgcolor);
+                putText(centerColClamped(strlen(l3)), 11, l3, settings.fgcolor, settings.bgcolor);
+            }
+            else
+            {
+                const char *l1 = "Connect the USB port to a computer.";
+                const char *l2 = "Waiting for the computer...";
+                putText(centerColClamped(strlen(l1)), 8, l1, settings.fgcolor, settings.bgcolor);
+                putText(centerColClamped(strlen(l2)), 10, l2, settings.fgcolor, settings.bgcolor);
+            }
+
+            snprintf(line, sizeof(line), "Eject on the computer, or press %s.", buttonLabel2);
+            putText(centerColClamped(strlen(line)), 15, line, settings.fgcolor, settings.bgcolor);
 #if !CFG_TUH_RPI_PIO_USB
-        const char *warn = "USB controllers are off until you exit.";
-        putText(centerColClamped(strlen(warn)), 17, warn, settings.fgcolor, settings.bgcolor);
+            const char *warn = "USB controllers are off until you exit.";
+            putText(centerColClamped(strlen(warn)), 17, warn, settings.fgcolor, settings.bgcolor);
 #endif
 
-        // Repaint with the device stack pumped between scanlines. On the
-        // line-buffer video path drawline() blocks waiting for a free buffer,
-        // so that loop is where the frame's idle time actually is; pumping
-        // here keeps transfers moving without disturbing frame pacing.
-        for (int lineNr = 0; lineNr < 240; ++lineNr)
-        {
-            drawline(lineNr, -1);
-            Frens::usbMscTask();
+            // Repaint with the device stack pumped between scanlines. On the
+            // line-buffer video path drawline() blocks waiting for a free buffer,
+            // so that loop is where the frame's idle time actually is; pumping
+            // here keeps transfers moving without disturbing frame pacing.
+            for (int lineNr = 0; lineNr < 240; ++lineNr)
+            {
+                drawline(lineNr, -1);
+                Frens::usbMscTask();
+            }
         }
         // On the framebuffer paths drawing is nearly free and the wait sits in
         // Menu_LoadFrame() instead, which would cap tud_task() at 60 calls a
         // second and throttle the transfer to a crawl. Spend that time on USB.
-        absolute_time_t until = make_timeout_time_ms(8);
+        absolute_time_t until = make_timeout_time_ms(gfx ? 12 : 8); // without the lines above there is more of it
         while (!time_reached(until))
         {
             Frens::usbMscTask();
@@ -2238,9 +2280,12 @@ static bool showUsbDriveScreen()
         }
     }
 
-    ClearScreen(settings.bgcolor);
-    drawAllLines(-1);
-    Menu_LoadFrame();
+    if (!gfx)
+    {
+        ClearScreen(settings.bgcolor);
+        drawAllLines(-1);
+        Menu_LoadFrame();
+    }
     waitForNoButtonPress(); // do not let the exit press fall through to the menu
     return wrote;
 }
@@ -4250,6 +4295,31 @@ static int menuPickFromList(const char *title, const char *const *items, int n, 
 }
 
 #if FRENS_RTC
+#if FRENS_GFX_MENU
+static void __attribute__((noinline)) gfxDateTime(const struct tm &t, const int vals[5], int field)
+{
+    static const char *const days[7] = {"Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"};
+    static const char *const months[12] = {"January", "February", "March", "April", "May", "June",
+                                           "July", "August", "September", "October", "November", "December"};
+    MenuGfx::DateTime d;
+    struct tm wd; // the weekday follows from the date
+    char date[36], keys[60];
+    frens_rtc_to_tm(frens_rtc_from_tm(&t), &wd);
+    snprintf(date, sizeof(date), "%s %d %s %d", days[wd.tm_wday], vals[0], months[t.tm_mon], vals[2]);
+    getButtonLabels(buttonLabel1, buttonLabel2);
+    snprintf(keys, sizeof(keys), "<> Field  UP/DOWN Change\n%s Save  %s Cancel", buttonLabel1, buttonLabel2);
+    memcpy(d.value, vals, sizeof(d.value));
+    d.field = field;
+    d.date = date;
+    d.note = frens_rtc_valid() ? nullptr : "The clock is not set";
+    d.keys = keys;
+    int x0, y0, x1, y1;
+    MenuGfx::settingsBox(x0, y0, x1, y1);
+    gfxBox(x0, y0, x1, y1);
+    MenuGfx::drawDateTime(d, gfxPaint());
+}
+#endif
+
 // The Date & time row's editor, opened with A from the settings menu (rom browser only).
 // Five fields, DD/MM/YYYY HH:MM: LEFT/RIGHT picks one, UP/DOWN changes it (held: repeats),
 // A writes the clock with the seconds at 0, B leaves it untouched. Until the first change
@@ -4303,37 +4373,44 @@ __attribute__((noinline)) static void showDateTimeEditor()
         const int year = t.tm_year + 1900;
         const int vals[F_COUNT] = {t.tm_mday, t.tm_mon + 1, year, t.tm_hour, t.tm_min};
 
-        ClearScreen(settings.bgcolor);
-        const char *title = "Set date and time";
-        putText(centerColClamped(strlen(title)), 2, title, settings.fgcolor, settings.bgcolor);
-
-        const int x0 = centerColClamped(16);
-        const int row = SCREEN_ROWS / 2 - 4;
-        putText(x0 + 2, row, "/", settings.fgcolor, settings.bgcolor);
-        putText(x0 + 5, row, "/", settings.fgcolor, settings.bgcolor);
-        putText(x0 + 13, row, ":", settings.fgcolor, settings.bgcolor);
-        for (int f = 0; f < F_COUNT; f++)
+#if FRENS_GFX_MENU
+        if (Frens::Video::fbActive())
+            gfxDateTime(t, vals, field);
+        else
+#endif
         {
-            snprintf(buf, sizeof(buf), f == F_YEAR ? "%04d" : "%02d", vals[f]);
-            if (f == field) putText(x0 + fieldCol[f], row, buf, settings.bgcolor, settings.fgcolor);
-            else            putText(x0 + fieldCol[f], row, buf, settings.fgcolor, settings.bgcolor);
-        }
-        // The weekday follows from the date; recomputed so it tracks every change.
-        struct tm wd;
-        frens_rtc_to_tm(frens_rtc_from_tm(&t), &wd);
-        const char *dayName = dayNames[wd.tm_wday];
-        putText(centerColClamped(strlen(dayName)), row + 2, dayName, settings.fgcolor, settings.bgcolor);
-        if (!frens_rtc_valid())
-        {
-            const char *notSet = "The clock is not set.";
-            putText(centerColClamped(strlen(notSet)), row + 5, notSet, settings.fgcolor, settings.bgcolor);
-        }
+            ClearScreen(settings.bgcolor);
+            const char *title = "Set date and time";
+            putText(centerColClamped(strlen(title)), 2, title, settings.fgcolor, settings.bgcolor);
 
-        const char *keys = "LEFT/RIGHT:Field__UP/DOWN:Change";
-        putText(centerColClamped(strlen(keys)), SCREEN_ROWS - 5, keys, settings.fgcolor, settings.bgcolor);
-        getButtonLabels(buttonLabel1, buttonLabel2);
-        snprintf(buf, sizeof(buf), "%s:Save__%s:Cancel", buttonLabel1, buttonLabel2);
-        putText(centerColClamped(strlen(buf)), SCREEN_ROWS - 3, buf, settings.fgcolor, settings.bgcolor);
+            const int x0 = centerColClamped(16);
+            const int row = SCREEN_ROWS / 2 - 4;
+            putText(x0 + 2, row, "/", settings.fgcolor, settings.bgcolor);
+            putText(x0 + 5, row, "/", settings.fgcolor, settings.bgcolor);
+            putText(x0 + 13, row, ":", settings.fgcolor, settings.bgcolor);
+            for (int f = 0; f < F_COUNT; f++)
+            {
+                snprintf(buf, sizeof(buf), f == F_YEAR ? "%04d" : "%02d", vals[f]);
+                if (f == field) putText(x0 + fieldCol[f], row, buf, settings.bgcolor, settings.fgcolor);
+                else            putText(x0 + fieldCol[f], row, buf, settings.fgcolor, settings.bgcolor);
+            }
+            // The weekday follows from the date; recomputed so it tracks every change.
+            struct tm wd;
+            frens_rtc_to_tm(frens_rtc_from_tm(&t), &wd);
+            const char *dayName = dayNames[wd.tm_wday];
+            putText(centerColClamped(strlen(dayName)), row + 2, dayName, settings.fgcolor, settings.bgcolor);
+            if (!frens_rtc_valid())
+            {
+                const char *notSet = "The clock is not set.";
+                putText(centerColClamped(strlen(notSet)), row + 5, notSet, settings.fgcolor, settings.bgcolor);
+            }
+
+            const char *keys = "LEFT/RIGHT:Field__UP/DOWN:Change";
+            putText(centerColClamped(strlen(keys)), SCREEN_ROWS - 5, keys, settings.fgcolor, settings.bgcolor);
+            getButtonLabels(buttonLabel1, buttonLabel2);
+            snprintf(buf, sizeof(buf), "%s:Save__%s:Cancel", buttonLabel1, buttonLabel2);
+            putText(centerColClamped(strlen(buf)), SCREEN_ROWS - 3, buf, settings.fgcolor, settings.bgcolor);
+        }
 
         drawAllLines(-1);
         RomSelect_PadState(&pad);

@@ -246,6 +246,33 @@ namespace MenuGfx
     };
     void drawPadTest(const PadTest &t, Paint paint);
 
+    // ---- USB drive mode, date and time: in the box of the settings too ----------------------
+
+    struct UsbDrive
+    {
+        enum State : uint8_t
+        {
+            WAITING, // for a computer
+            MOUNTED,
+            ASLEEP // mounted, the computer sleeps
+        } state;
+        int step; // WAITING: the dots between card and computer move with it
+        const char *status, *text;
+        const char *note; // nullptr: none
+        const char *keys;
+    };
+    void drawUsbDrive(const UsbDrive &u, Paint paint);
+
+    struct DateTime
+    {
+        int value[5];     // day, month, year, hour, minute
+        int field;        // the one selected
+        const char *date; // in words
+        const char *note; // nullptr: none
+        const char *keys; // two lines
+    };
+    void drawDateTime(const DateTime &d, Paint paint);
+
     // ---- messages -------------------------------------------------------------------------
 
     struct Message

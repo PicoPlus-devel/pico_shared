@@ -1079,6 +1079,16 @@ namespace MenuGfx
         }
     }
 
+    // A page in the box of the settings: its frame, title and the line under that
+    static void pageHead(const char *title, const frens_pixel_t *ink)
+    {
+        int x0, y0, x1, y1;
+        settingsBox(x0, y0, x1, y1);
+        frame(x0, y0, x1, y1 - y0, 0, ink[LINE], ink[PANEL]);
+        bigText(x0 + 8, y0 + 4, x1 - 8, title, -1, ink[TEXT]);
+        rect(x0 + 1, y0 + SET_HEAD - 3, x1 - 1, 1, ink[ACCENT]);
+    }
+
     void drawPadTest(const PadTest &t, Paint paint)
     {
         const frens_pixel_t *ink = paint == Paint::GLASS ? s_glassInk : s_ink;
@@ -1099,9 +1109,7 @@ namespace MenuGfx
 
         for (s_y = y0; s_y < y1; s_y++)
         {
-            frame(x0, y0, x1, y1 - y0, 0, ink[LINE], ink[PANEL]);
-            bigText(in0, y0 + 4, in1, "Controller Test", -1, ink[TEXT]);
-            rect(x0 + 1, body - 3, x1 - 1, 1, ink[ACCENT]);
+            pageHead("Controller Test", ink);
             text(in0, body + 2, in1, t.testing, t.active < 0 ? ink[STAR] : ink[TEXT]);
 
             if (t.eight)
@@ -1162,6 +1170,115 @@ namespace MenuGfx
             rect(in0, rule, in1, 3, t.hold ? ink[SOFT] : ink[LINE]);
             rect(in0, rule, in0 + (in1 - in0) * t.hold / 100, 3, ink[ACCENT]);
             keyLine(in0, y1 - 11, in1, t.keys, ink[STAR], ink[paint == Paint::GLASS ? TEXT : SOFT]);
+            copyLine(x0, x1, paint);
+        }
+    }
+
+    // ---- USB drive mode, date and time ------------------------------------------------------
+
+    void drawUsbDrive(const UsbDrive &u, Paint paint)
+    {
+        const frens_pixel_t *ink = paint == Paint::GLASS ? s_glassInk : s_ink;
+        int x0, y0, x1, y1;
+        settingsBox(x0, y0, x1, y1);
+        const int body = y0 + SET_HEAD, in0 = x0 + 8, in1 = x1 - 8;
+        const int card = in0 + 18, cardY = body + 14, cardW = 40, cardH = 52; // the SD card
+        const int pc = in1 - 86, pcY = body + 14, pcW = 70, pcH = 44;         // the computer
+        const int cable = cardY + 25, words = body + 88;
+        const bool mounted = u.state != UsbDrive::WAITING, awake = u.state == UsbDrive::MOUNTED;
+        uint16_t start[4];
+        uint8_t len[4];
+        const int lines = wrapText(u.text, in1 - in0, start, len, 4);
+
+        for (s_y = y0; s_y < y1; s_y++)
+        {
+            pageHead("USB Drive Mode", ink);
+
+            if (mounted)
+                rect(card + cardW, cable, pc, 3, awake ? ink[ACCENT] : ink[SOFT]);
+            else
+                for (int i = 0; i < 4; i++)
+                    disc(card + cardW + 11 + 14 * i, cable + 1, 2, i == u.step ? ink[STAR] : ink[LINE]);
+
+            if (inRow(cardY, cardH))
+            {
+                const int row = s_y - cardY, cut = row < 9 ? 9 - row : 0;
+                const bool rim = row == 0 || row == cardH - 1;
+                fill(card, card + cardW - cut, ink[SOFT]);
+                if (!rim)
+                    fill(card + 1, card + cardW - cut - 1, ink[LINE]);
+                if (row >= 4 && row < 13)
+                    for (int i = 0; i < 5; i++)
+                        fill(card + 4 + 5 * i, card + 7 + 5 * i, ink[FOLDER]);
+            }
+            box(card + 3, cardY + 22, card + cardW - 3, 22, 1, ink[BG]);
+            bigText(card + (cardW - 2 * textWidth("SD") + 2) / 2, cardY + 25, card + cardW, "SD", -1, ink[TEXT]);
+
+            rect(pc + pcW / 2 - 6, pcY + pcH, pc + pcW / 2 + 6, 5, ink[LINE]);
+            box(pc + pcW / 2 - 18, pcY + pcH + 5, pc + pcW / 2 + 18, 3, 1, ink[SOFT]);
+            frame(pc, pcY, pc + pcW, pcH, 2, ink[SOFT], ink[LINE]);
+            rect(pc + 4, pcY + 4, pc + pcW - 4, pcH - 8, awake ? ink[ACCENT] : ink[BG]);
+            if (awake) // a folder on its screen
+            {
+                const int fx = pc + pcW / 2 - 13, fy = pcY + 12;
+                box(fx, fy, fx + 12, 6, 1, ink[FOLDER]);
+                box(fx, fy + 3, fx + 26, 17, 1, ink[FOLDER]);
+                rect(fx + 2, fy + 6, fx + 24, 1, ink[ACCENT]);
+            }
+            else
+                textCentre(pc, pcY + 18, pc + pcW, mounted ? "z z z" : "?", ink[SOFT]);
+
+            textCentre(in0, words, in1, u.status, awake ? ink[TEXT] : ink[STAR]);
+            for (int i = 0; i < lines; i++)
+                if (inRow(words + 16 + i * MSG_ROW, FONT_CHAR_HEIGHT))
+                    textClip((in0 + in1 - textWidth(u.text + start[i], len[i])) / 2, words + 16 + i * MSG_ROW, u.text + start[i],
+                             len[i], ink[SOFT], in0, in1);
+            textCentre(in0, y1 - 32, in1, u.note, ink[STAR]);
+            rect(in0, y1 - 16, in1, 1, ink[LINE]);
+            keyLine(in0, y1 - 11, in1, u.keys, ink[STAR], ink[paint == Paint::GLASS ? TEXT : SOFT]);
+            copyLine(x0, x1, paint);
+        }
+    }
+
+    void drawDateTime(const DateTime &d, Paint paint)
+    {
+        static const char *const names[5] = {"Day", "Month", "Year", "Hour", "Minute"};
+        static const int16_t left[5] = {-88, -34, 20, -47, 7}, width[5] = {40, 40, 68, 40, 40}; // from the middle
+        const frens_pixel_t *ink = paint == Paint::GLASS ? s_glassInk : s_ink;
+        int x0, y0, x1, y1;
+        settingsBox(x0, y0, x1, y1);
+        const int body = y0 + SET_HEAD, in0 = x0 + 8, in1 = x1 - 8, mid = (x0 + x1) / 2;
+        const int rows[2] = {body + 21, body + 91}; // the boxes of the date and of the time
+        constexpr int H = 24;
+        const char *const second = strchr(d.keys, '\n');
+        char figures[5][6];
+        for (int i = 0; i < 5; i++)
+            snprintf(figures[i], sizeof(figures[i]), i == 2 ? "%04d" : "%02d", d.value[i]);
+
+        for (s_y = y0; s_y < y1; s_y++)
+        {
+            pageHead("Date & Time", ink);
+            for (int i = 0; i < 5; i++)
+            {
+                const int top = rows[i > 2], a = mid + left[i], b = a + width[i];
+                const bool on = i == d.field;
+                textCentre(a - 8, top - 15, b + 8, names[i], on ? ink[TEXT] : ink[SOFT]);
+                frame(a, top, b, H, 2, on ? ink[ACCENT] : ink[LINE], on ? ink[ACCENT] : ink[BG]);
+                bigText(a + (width[i] - 2 * textWidth(figures[i]) + 2) / 2, top + 5, b, figures[i], -1, on ? ink[ON_ACCENT] : ink[TEXT]);
+                if (i == 3)
+                    bigText(b + 5, top + 5, b + 14, ":", -1, ink[SOFT]);
+                if (on)
+                    for (int r = 0; r < 4; r++) // UP and DOWN change it
+                    {
+                        rect((a + b) / 2 - r, top - 5 + r, (a + b) / 2 + r + 1, 1, ink[ACCENT]);
+                        rect((a + b) / 2 - r, top + H + 4 - r, (a + b) / 2 + r + 1, 1, ink[ACCENT]);
+                    }
+            }
+            textCentre(in0, rows[0] + H + 11, in1, d.date, ink[TEXT]);
+            textCentre(in0, rows[1] + H + 13, in1, d.note, ink[STAR]);
+            rect(in0, y1 - 26, in1, 1, ink[LINE]);
+            keyLine(in0, y1 - 21, in1, d.keys, ink[STAR], ink[paint == Paint::GLASS ? TEXT : SOFT]);
+            keyLine(in0, y1 - 11, in1, second ? second + 1 : nullptr, ink[STAR], ink[paint == Paint::GLASS ? TEXT : SOFT]);
             copyLine(x0, x1, paint);
         }
     }
