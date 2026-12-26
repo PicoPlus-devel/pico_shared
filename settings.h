@@ -102,7 +102,8 @@ namespace FrensSettings
         SNES = 7,
         TI99 = 8,
         ARCADE = 9, // every arcade game (OutRun, Phoenix, Moon Cresta, Galagino, ...): one settings file, /settings_ARC.dat
-        C64 = 10    // Commodore 64 (and C128): pico-c64
+        C64 = 10,   // Commodore 64 (and C128): pico-c64
+        NGP = 11    // Neo Geo Pocket and Neo Geo Pocket Color: pico-ngpPlus
     } emulators;
     static emulators emulatorType = NES;
     void initSettings(emulators emu) ;
