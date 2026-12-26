@@ -1,0 +1,1132 @@
+// The graphical menu's drawing, see menu_gfx.h.
+#include "menu_gfx.h"
+
+#if FRENS_GFX_MENU
+#include "FrensFonts.h"
+#include <stdio.h>
+#include <string.h>
+
+namespace MenuGfx
+{
+    const Theme themes[THEMES] = {
+        {"Dark",
+         {FRENS_RGB(16, 18, 28), FRENS_RGB(32, 36, 52), FRENS_RGB(240, 240, 240), FRENS_RGB(144, 150, 172),
+          FRENS_RGB(28, 32, 46), FRENS_RGB(72, 78, 100), FRENS_RGB(236, 236, 236), FRENS_RGB(136, 142, 164),
+          FRENS_RGB(208, 32, 40), FRENS_RGB(255, 255, 255), FRENS_RGB(240, 184, 72), FRENS_RGB(255, 200, 48), FRENS_RGB(232, 72, 72)}},
+        {"Light",
+         {FRENS_RGB(240, 240, 240), FRENS_RGB(208, 212, 224), FRENS_RGB(24, 24, 40), FRENS_RGB(88, 92, 112),
+          FRENS_RGB(224, 226, 234), FRENS_RGB(160, 164, 180), FRENS_RGB(24, 24, 32), FRENS_RGB(112, 116, 132),
+          FRENS_RGB(40, 88, 200), FRENS_RGB(255, 255, 255), FRENS_RGB(208, 136, 24), FRENS_RGB(224, 144, 0), FRENS_RGB(200, 32, 32)}},
+        {"NES grey",
+         {FRENS_RGB(200, 196, 188), FRENS_RGB(40, 40, 44), FRENS_RGB(236, 232, 224), FRENS_RGB(168, 168, 168),
+          FRENS_RGB(176, 172, 164), FRENS_RGB(120, 116, 112), FRENS_RGB(24, 24, 28), FRENS_RGB(96, 92, 88),
+          FRENS_RGB(184, 24, 32), FRENS_RGB(255, 255, 255), FRENS_RGB(120, 72, 24), FRENS_RGB(224, 56, 40), FRENS_RGB(184, 24, 32)}},
+    };
+
+    // GLASS: the bits of a pixel that hold the darkened picture; the menu has the others
+#if HSTX
+    constexpr frens_pixel_t PICTURE = 0x1CE7; // the low 3 of 5 bits
+    constexpr frens_pixel_t MENU = 0x6318;
+#else
+    constexpr frens_pixel_t PICTURE = 0x0333; // the low 2 of 4 bits
+    constexpr frens_pixel_t MENU = 0x0CCC;
+#endif
+
+    // The line being drawn. Static, not on the 3 KB stack, and there also when a Famicom Disk
+    // System game has left next to no heap.
+    static frens_pixel_t s_px[WIDTH];
+    static int s_y;
+    static LineFn s_line;
+    static const frens_pixel_t *s_ink = themes[0].ink;
+    static frens_pixel_t s_glassInk[INKS];
+    static int s_mx, s_my;
+
+    // ---- one line ---------------------------------------------------------------------------
+
+    static inline void fill(int x0, int x1, frens_pixel_t c)
+    {
+        if (x0 < 0)
+            x0 = 0;
+        if (x1 > WIDTH)
+            x1 = WIDTH;
+        for (int x = x0; x < x1; x++)
+            s_px[x] = c;
+    }
+
+    static void putPixels(frens_pixel_t *fb, int x0, int x1, Paint paint)
+    {
+        if (paint == Paint::OPAQUE)
+        {
+            memcpy(fb + x0, s_px + x0, (x1 - x0) * sizeof(frens_pixel_t));
+            return;
+        }
+        for (int x = x0; x < x1; x++)
+            fb[x] = (frens_pixel_t)((fb[x] & PICTURE) | (s_px[x] & MENU));
+    }
+
+    static inline void copyLine(int x0, int x1, Paint paint) { putPixels(s_line(s_y), x0, x1, paint); }
+
+    static inline bool inRow(int top, int h) { return s_y >= top && s_y < top + h; }
+
+    static void rect(int x0, int top, int x1, int h, frens_pixel_t c)
+    {
+        if (inRow(top, h))
+            fill(x0, x1, c);
+    }
+
+    // How far a box with rounded corners is cut off at row r of h
+    static int cornerCut(int r, int h, int radius)
+    {
+        static const uint8_t cut[4][4] = {{0, 0, 0, 0}, {1, 0, 0, 0}, {2, 1, 0, 0}, {3, 1, 1, 0}};
+        const int edge = r < h - 1 - r ? r : h - 1 - r;
+        return edge < 4 ? cut[radius][edge] : 0;
+    }
+
+    static void box(int x0, int top, int x1, int h, int radius, frens_pixel_t c)
+    {
+        if (!inRow(top, h))
+            return;
+        const int cut = cornerCut(s_y - top, h, radius);
+        fill(x0 + cut, x1 - cut, c);
+    }
+
+    static void frame(int x0, int top, int x1, int h, int radius, frens_pixel_t line, frens_pixel_t inside)
+    {
+        box(x0, top, x1, h, radius, line);
+        box(x0 + 1, top + 1, x1 - 1, h - 2, radius ? radius - 1 : 0, inside);
+    }
+
+    // ---- text -------------------------------------------------------------------------------
+
+    struct Glyph
+    {
+        uint8_t left, advance;
+    };
+
+    static Glyph glyphOf(char ch, int &code)
+    {
+        static Glyph table[FONT_N_CHARS]; // advance 0: not looked at yet
+        code = (unsigned char)ch;
+        if (code < FONT_FIRST_ASCII || code >= FONT_FIRST_ASCII + FONT_N_CHARS)
+            code = ' ';
+        Glyph &g = table[code - FONT_FIRST_ASCII];
+        if (!g.advance)
+        {
+            unsigned bits = 0;
+            for (int r = 0; r < FONT_CHAR_HEIGHT; r++)
+                bits |= (unsigned char)getcharslicefrom8x8font((char)code, r);
+            if (code >= '0' && code <= '9') // figures keep one width, so numbers do not dance
+                g = {0, 7};
+            else if (!bits)
+                g = {0, 4};
+            else
+            {
+                int l = 0, r = 7;
+                while (!(bits & (1u << l)))
+                    l++;
+                while (!(bits & (1u << r)))
+                    r--;
+                g.advance = (uint8_t)(r - l + 2);
+                g.left = (uint8_t)l;
+            }
+        }
+        return g;
+    }
+
+    int textWidth(const char *s, int n)
+    {
+        int w = 0, code;
+        for (; *s && n != 0; s++, n--)
+            w += glyphOf(*s, code).advance;
+        return w;
+    }
+
+    // Draws text from x on, what falls in clip0..clip1. Returns where it ends.
+    static int textClip(int x, int top, const char *s, int n, frens_pixel_t c, int clip0, int clip1)
+    {
+        const int r = s_y - top;
+        if (r < 0 || r >= FONT_CHAR_HEIGHT || !s)
+            return x;
+        for (; *s && n != 0 && x < clip1; s++, n--)
+        {
+            int code;
+            const Glyph g = glyphOf(*s, code);
+            unsigned bits = (unsigned char)getcharslicefrom8x8font((char)code, r) >> g.left;
+            for (int px = x; bits; bits >>= 1, px++)
+                if ((bits & 1) && px >= clip0 && px < clip1)
+                    s_px[px] = c;
+            x += g.advance;
+        }
+        return x;
+    }
+
+    // Characters of s that fit in width; all is true when nothing is cut off
+    static int fitting(const char *s, int n, int width, bool &all)
+    {
+        const int dots = 9;
+        int w = 0, code, fit = 0;
+        all = true;
+        for (int i = 0; s[i] && i != n; i++)
+        {
+            w += glyphOf(s[i], code).advance;
+            if (w - 1 > width)
+            {
+                all = false;
+                return fit;
+            }
+            if (w + dots <= width)
+                fit = i + 1;
+        }
+        return fit;
+    }
+
+    // One line of text in x0..x1, ending in "..." when it is too long
+    static void text(int x0, int top, int x1, const char *s, frens_pixel_t c)
+    {
+        if (!s || !inRow(top, FONT_CHAR_HEIGHT))
+            return;
+        bool all;
+        const int fit = fitting(s, -1, x1 - x0, all);
+        const int end = textClip(x0, top, s, all ? -1 : fit, c, x0, x1);
+        if (!all)
+            textClip(end, top, "...", 3, c, x0, x1);
+    }
+
+    static void textRight(int x0, int top, int x1, const char *s, frens_pixel_t c)
+    {
+        if (!s || !inRow(top, FONT_CHAR_HEIGHT))
+            return;
+        const int x = x1 - textWidth(s) + 1;
+        text(x > x0 ? x : x0, top, x1, s, c);
+    }
+
+    static void textCentre(int x0, int top, int x1, const char *s, frens_pixel_t c)
+    {
+        if (!s || !inRow(top, FONT_CHAR_HEIGHT))
+            return;
+        const int x = x0 + (x1 - x0 - textWidth(s) + 1) / 2;
+        text(x > x0 ? x : x0, top, x1, s, c);
+    }
+
+    // The font twice as large, 16 rows, its steps smoothed (Scale2x on whole rows of bits)
+    static void bigText(int x, int top, int x1, const char *s, int n, frens_pixel_t c)
+    {
+        const int r = (s_y - top) >> 1;
+        if (s_y < top || r >= FONT_CHAR_HEIGHT || !s)
+            return;
+        const bool lower = (s_y - top) & 1;
+        for (; *s && n != 0; s++, n--)
+        {
+            int code;
+            const Glyph g = glyphOf(*s, code);
+            if (x + 2 * (g.advance - 1) > x1)
+                return;
+            auto row = [&](int i) -> unsigned {
+                return i < 0 || i >= FONT_CHAR_HEIGHT ? 0 : (unsigned char)getcharslicefrom8x8font((char)code, i);
+            };
+            const unsigned p = row(r), up = row(r - 1), down = row(r + 1), left = p << 1, right = p >> 1;
+            const unsigned v = lower ? down : up, o = lower ? up : down;
+            const unsigned l = ~(left ^ v) & (left ^ o) & (v ^ right);
+            const unsigned q = ~(v ^ right) & (v ^ left) & (right ^ o);
+            unsigned a = ((l & v) | (~l & p)) >> g.left, b = ((q & right) | (~q & p)) >> g.left;
+            for (int px = x, i = 0; i < 8; i++, px += 2, a >>= 1, b >>= 1)
+            {
+                if ((a & 1) && px >= 0 && px < x1)
+                    s_px[px] = c;
+                if ((b & 1) && px + 1 >= 0 && px + 1 < x1)
+                    s_px[px + 1] = c;
+            }
+            x += 2 * g.advance;
+        }
+    }
+
+    int wrapText(const char *text, int width, uint16_t *start, uint8_t *len, int max)
+    {
+        int lines = 0, i = 0;
+        while (text[i] && lines < max)
+        {
+            while (text[i] == ' ')
+                i++;
+            if (!text[i])
+                break;
+            int w = 0, code, end = i, space = -1;
+            for (; text[end] && text[end] != '\n' && end - i < 255; end++)
+            {
+                if (text[end] == ' ')
+                    space = end;
+                w += glyphOf(text[end], code).advance;
+                if (w - 1 > width)
+                    break;
+            }
+            int next = end;
+            if (text[end] == '\n')
+                next = end + 1;
+            else if (text[end] && text[end] != ' ' && space > i)
+                end = next = space;
+            start[lines] = (uint16_t)i;
+            len[lines++] = (uint8_t)(end - i);
+            i = next;
+        }
+        return lines;
+    }
+
+    void cleanText(char *s)
+    {
+        static const struct
+        {
+            const char *entity;
+            char c;
+        } entities[] = {{"&amp;", '&'}, {"&quot;", '"'}, {"&apos;", '\''}, {"&#39;", '\''}, {"&lt;", '<'}, {"&gt;", '>'}};
+        // U+00C0 to U+00FF without their accents
+        static const char latin[] = "AAAAAAACEEEEIIIIDNOOOOOxOUUUUYPsaaaaaaaceeeeiiiidnooooo/ouuuuypy";
+        char *d = s;
+        while (*s)
+        {
+            const unsigned char c = (unsigned char)*s;
+            if (c == '&')
+            {
+                bool found = false;
+                for (const auto &e : entities)
+                    if (!strncmp(s, e.entity, strlen(e.entity)))
+                    {
+                        *d++ = e.c;
+                        s += strlen(e.entity);
+                        found = true;
+                        break;
+                    }
+                if (found)
+                    continue;
+            }
+            if (c == '\r')
+            {
+                s++;
+                continue;
+            }
+            if (c < 0x80)
+            {
+                *d++ = c == '\t' ? ' ' : (char)c;
+                s++;
+                continue;
+            }
+            // UTF-8: a character of two to four bytes becomes one, so the text never grows
+            int more = c >= 0xF0 ? 3 : c >= 0xE0 ? 2 : c >= 0xC0 ? 1 : 0;
+            unsigned u = more ? c & (0x3F >> more) : 0;
+            s++;
+            for (; more && ((unsigned char)*s & 0xC0) == 0x80; more--, s++)
+                u = u << 6 | ((unsigned char)*s & 0x3F);
+            if (u >= 0xC0 && u <= 0xFF)
+                *d++ = latin[u - 0xC0];
+            else if (u == 0x2018 || u == 0x2019)
+                *d++ = '\'';
+            else if (u == 0x201C || u == 0x201D || u == 0xAB || u == 0xBB)
+                *d++ = '"';
+            else if (u == 0x2013 || u == 0x2014)
+                *d++ = '-';
+            else if (u == 0x12B || u == 0x113 || u == 0x14D || u == 0x16B) // long vowels of Japanese names
+                *d++ = u == 0x12B ? 'i' : u == 0x113 ? 'e' : u == 0x14D ? 'o' : 'u';
+            else if (u == 0x2026)
+                *d++ = '.';
+            else if (u == 0xA0)
+                *d++ = ' ';
+        }
+        *d = 0;
+    }
+
+    // ---- small pictures: bit 0 of a row is its left pixel -------------------------------------
+
+    constexpr int ICON_W = 11, ICON_H = 9;
+    static const uint16_t folderIcon[ICON_H] = {0x01E, 0x03F, 0x7FF, 0x7FF, 0x7FF, 0x7FF, 0x7FF, 0x7FF, 0x3FE};
+    static const uint16_t romIcon[ICON_H] = {0x3FE, 0x3FE, 0x306, 0x306, 0x306, 0x306, 0x3FE, 0x1FC, 0x1FC};
+    static const uint16_t diskIcon[ICON_H] = {0x7FF, 0x7FF, 0x78F, 0x707, 0x707, 0x78F, 0x7FF, 0x7DF, 0x7DF};
+    static const uint16_t musicIcon[ICON_H] = {0x3F0, 0x3F0, 0x210, 0x210, 0x210, 0x210, 0x31C, 0x39E, 0x18C};
+    static const uint16_t starIcon[ICON_H] = {0x020, 0x020, 0x070, 0x7FF, 0x3FE, 0x1FC, 0x1FC, 0x3DE, 0x306};
+
+    static void bitmap(int x, int top, const uint16_t *rows, int h, frens_pixel_t c, unsigned mask = 0xFFFF)
+    {
+        if (!inRow(top, h))
+            return;
+        for (unsigned bits = rows[s_y - top] & mask; bits; bits >>= 1, x++)
+            if ((bits & 1) && x >= 0 && x < WIDTH)
+                s_px[x] = c;
+    }
+
+    static void icon(int x, int top, Icon i, frens_pixel_t c)
+    {
+        static const uint16_t *const icons[] = {nullptr, folderIcon, romIcon, diskIcon, musicIcon};
+        if (i != Icon::NONE)
+            bitmap(x, top, icons[(int)i], ICON_H, c);
+    }
+
+    // A triangle of 4 x 7 pixels that points to the left or the right
+    static void arrow(int x, int top, bool right, frens_pixel_t c)
+    {
+        const int r = s_y - top;
+        if (r < 0 || r >= 7)
+            return;
+        const int w = r < 4 ? r + 1 : 7 - r;
+        if (right)
+            fill(x, x + w, c);
+        else
+            fill(x + 4 - w, x + 4, c);
+    }
+
+    // Five stars of 11 pixels, 12 apart; rating 0-10
+    static void stars(int x, int top, int rating, frens_pixel_t on, frens_pixel_t off)
+    {
+        for (int i = 0; i < 5; i++, x += 12)
+        {
+            bitmap(x, top, starIcon, ICON_H, off);
+            const int half = rating - 2 * i;
+            if (half > 0)
+                bitmap(x, top, starIcon, ICON_H, on, half == 1 ? 0x03F : 0xFFFF);
+        }
+    }
+
+    static void scrollBar(int x, int top, int h, int first, int shown, int count, frens_pixel_t bar, frens_pixel_t rail)
+    {
+        if (count <= shown || !inRow(top, h))
+            return;
+        int size = h * shown / count;
+        if (size < 10)
+            size = 10;
+        const int at = (h - size) * first / (count - shown);
+        fill(x, x + 3, inRow(top + at, size) ? bar : rail);
+    }
+
+    // ---- set-up -------------------------------------------------------------------------------
+
+    void begin(LineFn line, int theme, int marginX, int marginY)
+    {
+        if (theme < 0 || theme >= THEMES)
+            theme = 0;
+        s_line = line;
+        s_ink = themes[theme].ink;
+        s_mx = marginX;
+        s_my = marginY;
+        // Over a picture every theme is light on dark: only the bright bits are the menu's. The
+        // selection keeps the theme's colour.
+        memcpy(s_glassInk, themes[0].ink, sizeof(s_glassInk));
+        s_glassInk[ACCENT] = s_ink[ACCENT];
+        s_glassInk[PANEL] = s_glassInk[BG] = 0;
+        s_glassInk[SOFT] = FRENS_RGB(144, 144, 144);
+        s_glassInk[LINE] = FRENS_RGB(80, 80, 80);
+    }
+
+    frens_pixel_t *lineAt(int y) { return s_line(y); }
+
+    // The part that is darkened now
+    static int16_t s_gx0, s_gy0, s_gx1, s_gy1;
+
+    void glassArea(int x0, int y0, int x1, int y1)
+    {
+        if (x0 == s_gx0 && y0 == s_gy0 && x1 == s_gx1 && y1 == s_gy1)
+            return;
+        for (int y = 0; y < HEIGHT; y++)
+        {
+            const bool wasRow = y >= s_gy0 && y < s_gy1, isRow = y >= y0 && y < y1;
+            if (!wasRow && !isRow)
+                continue;
+            frens_pixel_t *fb = s_line(y);
+            for (int x = 0; x < WIDTH; x++)
+            {
+                const bool was = wasRow && x >= s_gx0 && x < s_gx1, is = isRow && x >= x0 && x < x1;
+                if (was && is)
+                    fb[x] &= PICTURE;
+                else if (is)
+                    fb[x] = (frens_pixel_t)((fb[x] >> 2) & PICTURE);
+                else if (was)
+                    fb[x] = (frens_pixel_t)((fb[x] & PICTURE) << 2);
+            }
+        }
+        s_gx0 = (int16_t)x0;
+        s_gy0 = (int16_t)y0;
+        s_gx1 = (int16_t)x1;
+        s_gy1 = (int16_t)y1;
+    }
+
+    void glassOff() { glassArea(0, 0, 0, 0); }
+
+    void clear()
+    {
+        fill(0, WIDTH, s_ink[BG]);
+        for (s_y = 0; s_y < HEIGHT; s_y++)
+            copyLine(0, WIDTH, Paint::OPAQUE);
+    }
+
+    frens_pixel_t ink(Ink i, Paint paint) { return paint == Paint::GLASS ? s_glassInk[i] : s_ink[i]; }
+
+    frens_pixel_t *lineBuffer() { return s_px; }
+
+    void putLine(frens_pixel_t *fb, Paint paint) { putPixels(fb, 0, WIDTH, paint); }
+
+    // ---- the bars at the top and the bottom ----------------------------------------------------
+
+    constexpr int HEADER_H = 16;
+    static int footerHeight() { return s_my ? 12 : 22; } // no small print with an overscan margin
+    static int footerTop() { return HEIGHT - s_my - footerHeight(); }
+
+    static void edgesAndBand(int y, int top, int h)
+    {
+        s_y = y;
+        fill(0, WIDTH, s_ink[BG]);
+        rect(s_mx, top, WIDTH - s_mx, h, s_ink[BAND]);
+    }
+
+    static void drawHeader(const char *left, const char *clock, const char *display)
+    {
+        const int x0 = s_mx + 5, x1 = WIDTH - s_mx - 5, top = s_my + 4;
+        const int displayW = textWidth(display), clockW = textWidth(clock);
+        const char *path = left; // of a long path the end is what matters
+        while (*path && textWidth(path) - 1 > x1 - displayW - clockW - 24 - x0)
+        {
+            const char *next = strchr(path + 1, '/');
+            if (!next)
+                break;
+            path = next;
+        }
+        for (int y = 0; y < s_my + HEADER_H + 1; y++)
+        {
+            edgesAndBand(y, s_my, HEADER_H);
+            rect(s_mx, s_my + HEADER_H, WIDTH - s_mx, 1, s_ink[ACCENT]);
+            textRight(x0, top, x1, display, s_ink[BAND_SOFT]);
+            textRight(x0, top, x1 - displayW - 8, clock, s_ink[BAND_TEXT]);
+            text(x0, top, x1 - displayW - clockW - 24, path, s_ink[BAND_TEXT]);
+            copyLine(0, WIDTH, Paint::OPAQUE);
+        }
+    }
+
+    // "A Play   B Back": the button in the accent colour, what it does after it. A key ends at
+    // its first space, an entry at two or more, the line at a line feed.
+    static void keyLine(int x, int top, int x1, const char *keys, frens_pixel_t key, frens_pixel_t what)
+    {
+        if (!keys || !inRow(top, FONT_CHAR_HEIGHT))
+            return;
+        while (*keys && *keys != '\n')
+        {
+            const int keyLen = (int)strcspn(keys, " \n");
+            int all = keyLen;
+            while (keys[all] && keys[all] != '\n' && !(keys[all] == ' ' && keys[all + 1] == ' '))
+                all++;
+            x = textClip(x, top, keys, keyLen, key, x, x1);
+            if (all > keyLen)
+                x = textClip(x, top, keys + keyLen, all - keyLen, what, x, x1);
+            x += 10;
+            keys += all;
+            while (*keys == ' ')
+                keys++;
+        }
+    }
+
+    static void drawFooter(const char *keys, const char *status, const char *version)
+    {
+        const int top = footerTop(), h = footerHeight(), x0 = s_mx + 5, x1 = WIDTH - s_mx - 5;
+        for (int y = top; y < HEIGHT; y++)
+        {
+            edgesAndBand(y, top, h);
+            keyLine(x0, top + 2, x1, keys, s_ink[STAR], s_ink[BAND_TEXT]);
+            if (!s_my)
+            {
+                const int versionW = version ? textWidth(version) : 0;
+                textRight(x0, top + 12, x1, version, s_ink[BAND_SOFT]);
+                text(x0, top + 12, x1 - versionW - 8, status, s_ink[BAND_SOFT]);
+            }
+            copyLine(0, WIDTH, Paint::OPAQUE);
+        }
+    }
+
+    // ---- the game's card -----------------------------------------------------------------------
+
+    constexpr int ART_W = ART_MAX_W, ART_H = ART_MAX_H, CARD_W = 124;
+    static int bodyTop() { return s_my + HEADER_H + 1; }
+    static int cardX(bool infoScreen) { return infoScreen ? s_mx + 4 : WIDTH - s_mx - CARD_W; }
+    static int cardArtTop() { return bodyTop() + 3; }
+
+    void artAt(const Game &g, bool infoScreen, int &x, int &y)
+    {
+        x = cardX(infoScreen) + (ART_W - g.artWidth) / 2;
+        y = cardArtTop() + (ART_H - g.artHeight) / 2;
+    }
+
+    // What stands in for the box art: a cartridge or a folder, and a line of text
+    static void placeholder(const Game &g, int x, int top)
+    {
+        frame(x + 2, top, x + ART_W - 2, ART_H, 3, s_ink[LINE], s_ink[PANEL]);
+        const int cx = x + ART_W / 2;
+        const char *line = nullptr;
+        if (g.state == Game::FOLDER)
+        {
+            box(cx - 32, top + 48, cx - 4, 16, 2, s_ink[FOLDER]);
+            box(cx - 32, top + 54, cx + 32, 44, 2, s_ink[FOLDER]);
+            line = "Folder";
+        }
+        else if (g.state == Game::MUSIC)
+        {
+            const int r = (s_y - top - 48) / 5; // the note of the list, five times as large
+            if (s_y >= top + 48 && r < ICON_H)
+                for (int i = 0; i < ICON_W; i++)
+                    if (musicIcon[r] >> i & 1)
+                        fill(cx - 28 + 5 * i, cx - 23 + 5 * i, s_ink[SOFT]);
+            line = "Music";
+        }
+        else if (g.state != Game::EMPTY)
+        {
+            const int t = top + 36;
+            box(cx - 32, t, cx + 32, 70, 2, s_ink[SOFT]);
+            box(cx - 22, t + 70, cx + 22, 6, 0, s_ink[SOFT]);
+            for (int i = 0; i < 4; i++) // the grip at the left
+                rect(cx - 28, t + 8 + 4 * i, cx - 18, 2, s_ink[PANEL]);
+            box(cx - 14, t + 6, cx + 27, 48, 1, s_ink[PANEL]);
+            rect(cx - 14, t + 14, cx + 27, 3, s_ink[ACCENT]);
+            line = g.state == Game::READING ? "Looking up..." : g.state == Game::WAITING ? nullptr : "No box art";
+        }
+        textCentre(x + 4, top + 128, x + ART_W - 4, line, s_ink[SOFT]);
+        if (g.state == Game::READING)
+        {
+            const int w = 80;
+            rect(cx - w / 2, top + 142, cx + w / 2, 3, s_ink[LINE]);
+            rect(cx - w / 2, top + 142, cx - w / 2 + w * g.progress / 100, 3, s_ink[ACCENT]);
+        }
+    }
+
+    static void drawCard(const Game &g, bool infoScreen)
+    {
+        const int x = cardX(infoScreen), top = cardArtTop(), x1 = x + ART_W;
+        const int fact = top + ART_H + 3, facts = infoScreen ? fact + 2 : fact + 19;
+        const bool art = g.artWidth > 0;
+        int ax = 0, ay = 0;
+        artAt(g, infoScreen, ax, ay);
+        char last[24] = "", when[72] = "";
+        if (g.sizeKB)
+        {
+            if (g.players && g.players[0])
+                snprintf(last, sizeof(last), "%sP %dK", g.players, g.sizeKB);
+            else
+                snprintf(last, sizeof(last), "%dK", g.sizeKB);
+            snprintf(when, sizeof(when), "%s%s%s", g.year ? g.year : "", g.year && g.year[0] ? " " : "", g.maker ? g.maker : "");
+        }
+        // Without metadata: the name of the file, on two lines
+        uint16_t nameAt[2] = {0, 0};
+        uint8_t nameLen[2] = {0, 0};
+        const bool plain = g.state == Game::PLAIN && !infoScreen && g.title;
+        const int nameLines = plain ? wrapText(g.title, ART_W, nameAt, nameLen, 2) : 0;
+        for (int y = bodyTop(); y < footerTop(); y++)
+        {
+            s_y = y;
+            fill(x - 3, x1 + 4, s_ink[BG]);
+            if (nameLines > 0)
+                textClip(x, fact, g.title + nameAt[0], nameLen[0], s_ink[TEXT], x, x1);
+            if (nameLines > 1)
+                text(x, fact + 10, x1, g.title + nameAt[1], s_ink[TEXT]);
+            if (!art)
+                placeholder(g, x, top);
+            else
+                rect(ax - 1, ay - 1, ax + g.artWidth + 1, g.artHeight + 2, s_ink[LINE]);
+            if (g.state == Game::KNOWN && !infoScreen)
+            {
+                text(x, fact, x1, g.genre, s_ink[TEXT]);
+                text(x, fact + 10, x1, when, s_ink[SOFT]);
+            }
+            if (g.rating >= 0 && g.state == Game::KNOWN)
+                stars(x, facts, g.rating, s_ink[STAR], s_ink[LINE]);
+            textRight(x + (g.rating >= 0 ? 61 : 0), facts + 1, x1, last, s_ink[SOFT]);
+            // Not over box art that is there already
+            if (art && inRow(ay, g.artHeight))
+            {
+                copyLine(x - 3, ax, Paint::OPAQUE);
+                copyLine(ax + g.artWidth, x1 + (infoScreen ? 4 : 0), Paint::OPAQUE);
+            }
+            else
+                copyLine(x - 3, x1 + (infoScreen ? 4 : 0), Paint::OPAQUE);
+        }
+    }
+
+    // ---- the rom browser -----------------------------------------------------------------------
+
+    constexpr int ROW_H = 12;
+    static int listTop() { return bodyTop() + 3; }
+    static int listRight() { return cardX(false) - 9; }
+    constexpr int NAME_X = 18;
+
+    int browserRows() { return (footerTop() - listTop()) / ROW_H; }
+    int browserNameWidth() { return listRight() - 4 - (s_mx + 3 + NAME_X); }
+
+    static void drawListRow(const Browser &b, int row)
+    {
+        const int index = b.first + row, top = listTop() + row * ROW_H;
+        const int x0 = s_mx + 3, x1 = listRight(), nameX = x0 + NAME_X;
+        const bool there = index < b.count, on = there && index == b.selected;
+        ListRow r = {"", Icon::NONE};
+        if (there)
+            b.row(b.context, index, r);
+        // The region and version of a No-Intro name, "(USA) (Rev 1)", is less important
+        const char *tag = r.icon == Icon::FOLDER ? nullptr : strstr(r.name, " (");
+        const int nameLen = tag ? (int)(tag - r.name) : (int)strlen(r.name);
+        const frens_pixel_t ink = on ? s_ink[ON_ACCENT] : s_ink[TEXT];
+        const frens_pixel_t tagInk = on ? s_ink[ON_ACCENT] : s_ink[SOFT];
+        const frens_pixel_t iconInk = on ? s_ink[ON_ACCENT] : r.icon == Icon::FOLDER ? s_ink[FOLDER] : s_ink[SOFT];
+        bool all;
+        const int fit = fitting(r.name, -1, x1 - 4 - nameX, all);
+        const int shown = all || on ? 1000 : fit;
+        for (s_y = top; s_y < top + ROW_H; s_y++)
+        {
+            fill(0, x1 + 1, s_ink[BG]);
+            if (on)
+                box(x0, top, x1, ROW_H, 2, s_ink[ACCENT]);
+            icon(x0 + 3, top + 1, r.icon, iconInk);
+            const int scroll = on ? b.scroll : 0;
+            const int clip = x1 - 4;
+            int x = textClip(nameX - scroll, top + 2, r.name, nameLen < shown ? nameLen : shown, ink, nameX, clip);
+            if (tag && shown > nameLen)
+                x = textClip(x, top + 2, tag, shown - nameLen, tagInk, nameX, clip);
+            if (!all && !on)
+                textClip(x, top + 2, "...", 3, tagInk, nameX, clip);
+            copyLine(0, x1 + 1, Paint::OPAQUE);
+        }
+    }
+
+    void drawBrowser(const Browser &b, const Game &g, uint8_t parts)
+    {
+        if (parts & HEADER)
+            drawHeader(b.path, b.clock, b.display);
+        const int rows = browserRows(), x1 = listRight();
+        if (parts & LIST)
+        {
+            for (int i = 0; i < rows; i++)
+                drawListRow(b, i);
+            const int end = listTop() + rows * ROW_H;
+            for (s_y = bodyTop(); s_y < footerTop(); s_y++)
+            {
+                fill(0, WIDTH, s_ink[BG]);
+                if (s_y < listTop() || s_y >= end)
+                    copyLine(0, x1 + 1, Paint::OPAQUE);
+                scrollBar(x1 + 2, listTop(), rows * ROW_H, b.first, rows, b.count, s_ink[SOFT], s_ink[PANEL]);
+                copyLine(x1 + 1, cardX(false) - 3, Paint::OPAQUE);
+                copyLine(WIDTH - s_mx - CARD_W + ART_W, WIDTH, Paint::OPAQUE);
+            }
+        }
+        else if ((parts & SELECTED) && b.selected >= b.first && b.selected < b.first + rows)
+            drawListRow(b, b.selected - b.first);
+        if (parts & CARD)
+            drawCard(g, false);
+        if (parts & FOOTER)
+            drawFooter(b.keys, b.status, b.version);
+    }
+
+    // ---- the info screen -----------------------------------------------------------------------
+
+    constexpr int LINE_H = 10;
+    static int infoX() { return cardX(true) + ART_W + 9; }
+    static int infoTextTop() { return bodyTop() + 40; }
+    int infoRows() { return (footerTop() - 2 - infoTextTop()) / LINE_H; }
+    int infoWidth() { return WIDTH - s_mx - 11 - infoX(); }
+
+    void drawInfo(const Info &info, const Game &g, uint8_t parts)
+    {
+        const int x0 = infoX(), x1 = WIDTH - s_mx - 5, rows = infoRows(), t = infoTextTop();
+        if (parts & HEADER)
+            for (s_y = 0; s_y < s_my + HEADER_H + 1; s_y++)
+            {
+                edgesAndBand(s_y, s_my, HEADER_H);
+                rect(s_mx, s_my + HEADER_H, WIDTH - s_mx, 1, s_ink[ACCENT]);
+                text(s_mx + 5, s_my + 4, WIDTH - s_mx - 5, g.title, s_ink[BAND_TEXT]);
+                copyLine(0, WIDTH, Paint::OPAQUE);
+            }
+        if (parts & CARD)
+            drawCard(g, true);
+        if (parts & (LIST | CARD))
+        {
+            char released[32] = "";
+            if (g.released && g.released[0])
+                snprintf(released, sizeof(released), "Released %s", g.released);
+            for (s_y = (parts & CARD) ? bodyTop() : t; s_y < footerTop(); s_y++)
+            {
+                fill(0, WIDTH, s_ink[BG]);
+                const int top = bodyTop() + 5;
+                text(x0, top, x1, g.genre, s_ink[TEXT]);
+                text(x0, top + 10, x1, g.maker, s_ink[SOFT]);
+                text(x0, top + 20, x1, released, s_ink[SOFT]);
+                rect(x0, top + 31, x1, 1, s_ink[LINE]);
+                const int r = s_y - t, i = r / LINE_H + info.top;
+                if (r >= 0 && r / LINE_H < rows && i < info.lines)
+                    textClip(x0, t + (r / LINE_H) * LINE_H, info.text + info.lineStart[i], info.lineLength[i],
+                             s_ink[TEXT], x0, x1 - 5);
+                scrollBar(x1 - 3, t, rows * LINE_H - 2, info.top, rows, info.lines, s_ink[ACCENT], s_ink[PANEL]);
+                copyLine(x0 - 5, WIDTH, Paint::OPAQUE);
+                copyLine(0, s_mx + 1, Paint::OPAQUE); // left of the card
+            }
+        }
+        if (parts & FOOTER)
+            drawFooter(info.keys, nullptr, nullptr);
+    }
+
+    // ---- the settings --------------------------------------------------------------------------
+
+    constexpr int SET_ROW = 13, SET_HEAD = 25;
+    constexpr int HELP_LINES = 5;
+
+    void settingsBox(int &x0, int &y0, int &x1, int &y1)
+    {
+        x0 = 40; // a 256 pixel wide game picture shows on both sides
+        x1 = WIDTH - 40;
+        y0 = 16;
+        y1 = HEIGHT - 16;
+    }
+
+    int settingsWidth()
+    {
+        int x0, y0, x1, y1;
+        settingsBox(x0, y0, x1, y1);
+        return x1 - 10 - (x0 + 8);
+    }
+
+    // The bottom of the panel: the buttons, two lines of help or as many as the text takes, and
+    // the keys
+    static int wrapHelp(const Settings &s, uint16_t *start, uint8_t *len)
+    {
+        return s.help ? wrapText(s.help, settingsWidth(), start, len, HELP_LINES) : 0;
+    }
+    static const char *secondKeys(const Settings &s)
+    {
+        const char *p = s.keys ? strchr(s.keys, '\n') : nullptr;
+        return p ? p + 1 : nullptr;
+    }
+    static int buttonsHeight(const Settings &s) { return s.button == NO_BUTTONS ? 5 : 20; }
+    static int settingsFoot(const Settings &s, int helpLines)
+    {
+        return buttonsHeight(s) + 9 * (helpLines > 2 ? helpLines : 2) + (secondKeys(s) ? 24 : 14);
+    }
+
+    static int rowsAbove(int foot)
+    {
+        int x0, y0, x1, y1;
+        settingsBox(x0, y0, x1, y1);
+        return (y1 - y0 - SET_HEAD - foot) / SET_ROW;
+    }
+
+    int settingsRows(const Settings &s)
+    {
+        uint16_t start[HELP_LINES];
+        uint8_t len[HELP_LINES];
+        return rowsAbove(settingsFoot(s, wrapHelp(s, start, len)));
+    }
+
+    int scrollTo(int first, int selected, int rows, int count, bool heading)
+    {
+        const int top = heading ? selected - 1 : selected;
+        if (first > top)
+            first = top;
+        if (first < selected - rows + 1)
+            first = selected - rows + 1;
+        if (first > count - rows)
+            first = count - rows;
+        return first < 0 ? 0 : first;
+    }
+
+    // A setting's value, at the right of its row
+    static void drawValue(const Setting &s, int x0, int top, int x1, bool on, const frens_pixel_t *ink)
+    {
+        const frens_pixel_t c = on ? ink[ON_ACCENT] : ink[SOFT];
+        if (s.kind == Setting::SWITCH)
+        {
+            const int w = 24;
+            const frens_pixel_t body = s.position ? (on ? ink[ON_ACCENT] : ink[ACCENT]) : ink[LINE];
+            box(x1 - w, top + 1, x1, 10, 3, body);
+            const int knob = s.position ? x1 - 10 : x1 - w + 2;
+            box(knob, top + 2, knob + 8, 8, 2, s.position && on ? ink[ACCENT] : ink[TEXT]);
+            textRight(x0, top + 2, x1 - w - 5, s.value, c);
+        }
+        else if (s.kind == Setting::SLIDER)
+        {
+            const int w = 72, numberX = x1 - 40;
+            textRight(numberX, top + 2, x1, s.value, c);
+            rect(numberX - w, top + 5, numberX, 3, ink[LINE]);
+            rect(numberX - w, top + 5, numberX - w + w * s.position / 100, 3, on ? ink[ON_ACCENT] : ink[ACCENT]);
+            const int knob = numberX - w + (w - 6) * s.position / 100;
+            box(knob, top + 2, knob + 6, 9, 1, ink[TEXT]);
+        }
+        else if (s.kind == Setting::CHOICE)
+        {
+            if (on)
+                arrow(x1 - 4, top + 3, true, c);
+            textRight(x0 + 6, top + 2, x1 - 7, s.value, c);
+            if (on)
+            {
+                const int w = textWidth(s.value), room = x1 - 7 - (x0 + 6);
+                arrow(x1 - 7 - (w < room ? w : room) - 6, top + 3, false, c);
+            }
+        }
+        else if (s.kind == Setting::ACTION)
+        {
+            arrow(x1 - 4, top + 3, true, on ? ink[ON_ACCENT] : ink[LINE]);
+            textRight(x0, top + 2, x1 - 8, s.value, c);
+        }
+        else if (s.kind == Setting::INFO)
+            textRight(x0, top + 2, x1, s.value, c);
+    }
+
+    // A row of the panel; set nullptr: an empty one
+    static void settingsRow(const Settings &s, int row, const Setting *set, Paint paint)
+    {
+        const frens_pixel_t *ink = paint == Paint::GLASS ? s_glassInk : s_ink;
+        int x0, y0, x1, y1;
+        settingsBox(x0, y0, x1, y1);
+        const int body = y0 + SET_HEAD, top = body + row * SET_ROW, in0 = x0 + 8, in1 = x1 - 10;
+        const bool on = set && s.first + row == s.selected;
+        // The row a question is about: black on amber, not to be taken for the usual selection
+        frens_pixel_t warnInk[INKS];
+        if (on && s.warn)
+        {
+            memcpy(warnInk, ink, sizeof(warnInk));
+            warnInk[ACCENT] = ink[STAR];
+            warnInk[ON_ACCENT] = FRENS_RGB(0, 0, 0);
+            ink = warnInk;
+        }
+        int labelX1 = in1, valueX0 = in0;
+        if (set)
+        {
+            const int valueW = set->value && *set->value ? textWidth(set->value) + 12 : 0;
+            // The label goes first, but a value keeps 60 pixels when both are long
+            labelX1 -= set->kind == Setting::CHOICE && valueW > 60 ? 60 : valueW;
+            const int end = in0 + textWidth(set->label);
+            valueX0 = (end < labelX1 ? end : labelX1) + 6;
+        }
+        for (s_y = top; s_y < top + SET_ROW; s_y++)
+        {
+            frame(x0, y0, x1, y1 - y0, 0, ink[LINE], ink[PANEL]);
+            if (on)
+                box(x0 + 3, top, x1 - 6, SET_ROW - 1, 2, ink[ACCENT]);
+            if (set && set->kind == Setting::GROUP)
+            {
+                text(in0, top + 3, in1, set->label, ink[STAR]);
+                rect(valueX0, top + 6, in1, 1, ink[LINE]);
+            }
+            else if (set)
+            {
+                text(in0, top + 2, labelX1, set->label, on ? ink[ON_ACCENT] : ink[TEXT]);
+                drawValue(*set, valueX0, top, in1, on, ink);
+            }
+            scrollBar(x1 - 5, body, s.rows * SET_ROW - 1, s.first, s.rows, s.count, ink[SOFT], ink[LINE]);
+            copyLine(x0, x1, paint);
+        }
+    }
+
+    void drawSetting(const Settings &s, int index, const Setting &set, Paint paint)
+    {
+        const int row = index - s.first;
+        if (row >= 0 && row < s.rows)
+            settingsRow(s, row, &set, paint);
+    }
+
+    void drawSettings(const Settings &s, Paint paint)
+    {
+        const frens_pixel_t *ink = paint == Paint::GLASS ? s_glassInk : s_ink;
+        int x0, y0, x1, y1;
+        settingsBox(x0, y0, x1, y1);
+        uint16_t helpStart[HELP_LINES];
+        uint8_t helpLen[HELP_LINES];
+        const int helpLines = wrapHelp(s, helpStart, helpLen), foot = y1 - settingsFoot(s, helpLines);
+        const int body = y0 + SET_HEAD, end = body + s.rows * SET_ROW, in0 = x0 + 8, in1 = x1 - 10;
+        const char *const buttons[3] = {s.changed ? "SAVE*" : "SAVE", "CANCEL", "DEFAULT"};
+        const int w = 66, gap = (x1 - x0 - 3 * w) / 4, help = foot + buttonsHeight(s);
+        const char *const second = secondKeys(s);
+
+        for (int row = s.count - s.first; row < s.rows; row++)
+            settingsRow(s, row, nullptr, paint);
+        for (s_y = y0; s_y < y1; s_y++)
+        {
+            if (s_y == body)
+                s_y = end;
+            frame(x0, y0, x1, y1 - y0, 0, ink[LINE], ink[PANEL]);
+            bigText(in0, y0 + 4, in1, s.title, -1, ink[TEXT]);
+            textRight(in0 + 2 * textWidth(s.title) + 8, y0 + 11, in1, s.note, ink[SOFT]);
+            rect(x0 + 1, body - 3, x1 - 1, 1, ink[ACCENT]);
+            if (s.button == NO_BUTTONS)
+                rect(in0, foot + 1, in1, 1, ink[LINE]);
+            else
+                for (int i = 0; i < 3; i++)
+                {
+                    const int bx = x0 + gap + i * (w + gap);
+                    const bool on = s.selected < 0 && s.button == i;
+                    frame(bx, foot + 2, bx + w, 14, 2, on ? ink[ACCENT] : ink[LINE], on ? ink[ACCENT] : ink[PANEL]);
+                    textCentre(bx, foot + 5, bx + w, buttons[i], on ? ink[ON_ACCENT] : ink[TEXT]);
+                }
+            for (int i = 0; i < helpLines; i++)
+                if (inRow(help + 9 * i, FONT_CHAR_HEIGHT))
+                    textClip(in0, help + 9 * i, s.help + helpStart[i], helpLen[i], s.warn ? ink[WARN] : ink[TEXT], in0, in1);
+            keyLine(in0, y1 - (second ? 21 : 11), in1, s.keys, ink[STAR], ink[paint == Paint::GLASS ? TEXT : SOFT]);
+            keyLine(in0, y1 - 11, in1, second, ink[STAR], ink[paint == Paint::GLASS ? TEXT : SOFT]);
+            copyLine(x0, x1, paint);
+        }
+    }
+
+    // ---- messages ------------------------------------------------------------------------------
+
+    // Its text broken into lines: which of the message's lines each belongs to, where it starts
+    // and how long it is
+    struct Wrapped
+    {
+        uint8_t line[10], len[10];
+        uint16_t start[10];
+        int count;
+    };
+    constexpr int MSG_W = 240, MSG_ROW = 11;
+
+    static void wrapMessage(const Message &m, Wrapped &w)
+    {
+        w.count = 0;
+        for (int i = 0; i < m.count && w.count < 10; i++)
+        {
+            if (!m.lines[i])
+                continue;
+            int n = wrapText(m.lines[i], MSG_W - 20, w.start + w.count, w.len + w.count, 10 - w.count);
+            if (!n) // an empty line stays one
+                n = 1, w.start[w.count] = w.len[w.count] = 0;
+            for (int k = 0; k < n; k++)
+                w.line[w.count++] = (uint8_t)i;
+        }
+    }
+
+    static void messageBox(const Message &m, const Wrapped &w, int &x0, int &y0, int &x1, int &y1)
+    {
+        const int h = 12 + (m.title ? 24 : 0) + w.count * MSG_ROW + (m.keys ? 18 : 0) + 8;
+        x0 = (WIDTH - MSG_W) / 2;
+        x1 = x0 + MSG_W;
+        y0 = (HEIGHT - h) / 2;
+        y1 = y0 + h;
+    }
+
+    void messageBox(const Message &m, int &x0, int &y0, int &x1, int &y1)
+    {
+        Wrapped w;
+        wrapMessage(m, w);
+        messageBox(m, w, x0, y0, x1, y1);
+    }
+
+    void drawMessage(const Message &m, Paint paint)
+    {
+        const frens_pixel_t *ink = paint == Paint::GLASS ? s_glassInk : s_ink;
+        Wrapped w;
+        int x0, y0, x1, y1;
+        wrapMessage(m, w);
+        messageBox(m, w, x0, y0, x1, y1);
+        const int body = y0 + 12 + (m.title ? 24 : 0);
+        const frens_pixel_t edge = m.warn ? ink[WARN] : ink[ACCENT];
+        // As keyLine() draws it: 10 pixels between two keys, where the text has two spaces
+        int keysW = 0;
+        if (m.keys)
+        {
+            keysW = textWidth(m.keys);
+            for (const char *p = m.keys; (p = strstr(p, "  ")); p += 2)
+                keysW += 10 - textWidth("  ");
+        }
+        for (s_y = y0; s_y < y1; s_y++)
+        {
+            frame(x0, y0, x1, y1 - y0, 0, edge, ink[PANEL]);
+            rect(x0 + 1, y0 + 1, x1 - 1, 2, edge);
+            if (m.title && 2 * textWidth(m.title) <= MSG_W - 12)
+                bigText(x0 + (MSG_W - 2 * textWidth(m.title)) / 2, y0 + 11, x1 - 4, m.title, -1, m.warn ? ink[WARN] : ink[TEXT]);
+            else if (m.title)
+                textCentre(x0 + 6, y0 + 15, x1 - 6, m.title, m.warn ? ink[WARN] : ink[TEXT]);
+            for (int i = 0; i < w.count; i++)
+            {
+                const int top = body + i * MSG_ROW;
+                if (!inRow(top, FONT_CHAR_HEIGHT))
+                    continue;
+                const char *s = m.lines[w.line[i]] + w.start[i];
+                const int x = x0 + (MSG_W - textWidth(s, w.len[i])) / 2;
+                textClip(x, top, s, w.len[i], w.line[i] || m.title ? ink[SOFT] : m.warn ? ink[WARN] : ink[TEXT], x0 + 4, x1 - 4);
+            }
+            keyLine(x0 + (MSG_W - keysW) / 2, y1 - 17, x1 - 4, m.keys, ink[STAR], ink[TEXT]);
+            copyLine(x0, x1, paint);
+        }
+    }
+
+    // ---- writing a game into flash -------------------------------------------------------------
+    void drawProgress(const Progress &p, bool all)
+    {
+        const frens_pixel_t *ink = s_ink;
+        constexpr int H = 132, x0 = (WIDTH - MSG_W) / 2, x1 = x0 + MSG_W, y0 = (HEIGHT - H) / 2, y1 = y0 + H;
+        constexpr int in0 = x0 + 12, in1 = x1 - 12, bar = y0 + 76, barH = 10, numbers = bar + barH + 5;
+        uint16_t start[3];
+        uint8_t len[3];
+        const int lines = all && p.name ? wrapText(p.name, in1 - in0, start, len, 3) : 0;
+        const uint32_t done = p.finished || p.done > p.total ? p.total : p.done;
+        const int filled = p.finished ? in1 - in0 : p.total ? (int)((uint64_t)done * (in1 - in0) / p.total) : 0;
+        char kb[28], percent[16];
+        if (p.finished)
+            snprintf(kb, sizeof(kb), "Done");
+        else if (!p.total)
+            kb[0] = 0; // nothing read yet
+        else
+            snprintf(kb, sizeof(kb), "%u of %u KB", (unsigned)(done / 1024), (unsigned)((p.total + 1023) / 1024));
+        snprintf(percent, sizeof(percent), "%d%%", filled * 100 / (in1 - in0));
+        for (s_y = all ? 0 : bar; s_y < (all ? HEIGHT : numbers + FONT_CHAR_HEIGHT); s_y++)
+        {
+            fill(0, WIDTH, ink[BG]);
+            frame(x0, y0, x1, H, 0, ink[ACCENT], ink[PANEL]);
+            rect(x0 + 1, y0 + 1, x1 - 1, 2, ink[ACCENT]);
+            if (all)
+            {
+                textCentre(in0, y0 + 14, in1, p.title, ink[SOFT]);
+                for (int i = 0; i < lines; i++)
+                    if (inRow(y0 + 33 + i * 11 + (3 - lines) * 5, FONT_CHAR_HEIGHT))
+                        textClip(x0 + (MSG_W - textWidth(p.name + start[i], len[i])) / 2, y0 + 33 + i * 11 + (3 - lines) * 5,
+                                 p.name + start[i], len[i], ink[TEXT], in0, in1);
+                textCentre(in0, y1 - 18, in1, "Do not power off", ink[STAR]);
+            }
+            if (inRow(bar, barH))
+            {
+                const int cut = cornerCut(s_y - bar, barH, 3);
+                fill(in0 + cut, in1 - cut, ink[LINE]);
+                if (in0 + filled > in0 + cut)
+                    fill(in0 + cut, in0 + filled < in1 - cut ? in0 + filled : in1 - cut, ink[ACCENT]);
+            }
+            text(in0, numbers, in1, kb, ink[SOFT]);
+            textRight(in0, numbers, in1, percent, ink[TEXT]);
+            copyLine(all ? 0 : x0, all ? WIDTH : x1, Paint::OPAQUE);
+        }
+    }
+
+    // ---- the splash screen ---------------------------------------------------------------------
+
+    void drawSplash(const Splash &s)
+    {
+        const frens_pixel_t *ink = themes[0].ink; // the picture is dark, whatever the theme
+        const Picture8 &p = *s.picture;
+        const int px = 6, py = 8, x0 = px + p.width + 6, x1 = WIDTH - 3;
+        for (s_y = 0; s_y < HEIGHT; s_y++)
+        {
+            fill(0, WIDTH, ink[BG]);
+            rect(px - 1, py - 1, px + p.width + 1, p.height + 2, ink[LINE]);
+            if (inRow(py, p.height))
+            {
+                const uint8_t *src = p.pixels + (s_y - py) * p.width;
+                for (int x = 0; x < p.width; x++)
+                    s_px[px + x] = p.palette[src[x]];
+            }
+            int y = 8;
+            bigText(x0, y, WIDTH, s.title, -1, ink[STAR]);
+            y += 20;
+            text(x0, y, x1, s.subtitle, ink[SOFT]);
+            y += 12;
+            rect(x0, y, x1, 1, ink[ACCENT]);
+            y += 2;
+            for (int i = 0; i < s.creditCount; i++)
+            {
+                if (s.credits[i].what)
+                {
+                    y += 4;
+                    text(x0, y, x1, s.credits[i].what, ink[SOFT]);
+                    y += 9;
+                }
+                text(x0, y, x1, s.credits[i].who, ink[TEXT]);
+                y += 9;
+            }
+            textCentre(px, py + p.height + 8, px + p.width, s.version, ink[STAR]);
+            textCentre(0, HEIGHT - 12, WIDTH, s.link, ink[SOFT]);
+            copyLine(0, WIDTH, Paint::OPAQUE);
+        }
+    }
+}
+
+#endif // FRENS_GFX_MENU

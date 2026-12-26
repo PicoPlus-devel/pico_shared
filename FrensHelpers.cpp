@@ -42,6 +42,7 @@
 #include "rtc.h"
 #if HSTX || FRENS_LCD_LINES
 #include "progress_bar.h"
+#include "menu_gfx.h"
 #endif
 #if FRENS_LCD_FB
 #include "lcd_video_ext.h"
@@ -2158,8 +2159,17 @@ const char *storage_get_flash_manufacturer_name(uint8_t manufacturerId)
     }
 #endif
 
+#if FRENS_GFX_MENU
+    static uint64_t videoStartUs = 0; // 0: not running yet
+    uint64_t videoRunningUs() { return videoStartUs ? time_us_64() - videoStartUs : 0; }
+#endif
+
     void initDVandAudio(int marginTop, int marginBottom, size_t audioBufferSize)
     {
+#if FRENS_GFX_MENU
+        if (!videoStartUs)
+            videoStartUs = time_us_64();
+#endif
 #if FRENS_LCD_LINES
         // The RP2040 LCD: the panel and core1 come up here, unless a write into flash
         // (flashProgressBegin()) started them already.
@@ -2255,24 +2265,36 @@ const char *storage_get_flash_manufacturer_name(uint8_t manufacturerId)
             hstx_init(settings.flags.useDVIModeForHDMI);
             hstxStarted = true;
             flashProgressVideoStartUs = time_us_64();
+#if FRENS_GFX_MENU
+            videoStartUs = flashProgressVideoStartUs;
+#endif
         }
         flashProgressShown = true;
+#if FRENS_GFX_MENU
+        MenuGfx::begin([](int y) { return Video::fbLine(y); }, settings.lcd.menuTheme, 0, 0);
+        MenuGfx::drawProgress({title, name, 0, 0, false}, true);
+#else
         flashProgressFill(FP_COL_BG);
         progress_bar_draw_text(96, title, FP_COL_TEXT, FP_COL_BG);
         progress_bar_draw_text(112, name, FP_COL_TEXT, FP_COL_BG);
         progress_bar_draw_text(128, "Do not power off.", FP_COL_TEXT, FP_COL_BG);
         progress_bar_draw(0, 100, FP_COL_FILL, FP_COL_BG, FP_COL_TEXT);
+#endif
     }
 
     void flashProgressUpdate(uint32_t done, uint32_t total)
     {
         if (!flashProgressShown)
             return;
+#if FRENS_GFX_MENU
+        MenuGfx::drawProgress({nullptr, nullptr, done, total, false}, false);
+#else
         char st[40];
         snprintf(st, sizeof(st), "Writing %lu/%lu KB", (unsigned long)(done / 1024),
                  (unsigned long)((total + 1023) / 1024));
         progress_bar_draw_status(st, FP_COL_TEXT, FP_COL_BG);
         progress_bar_draw(done, total, FP_COL_FILL, FP_COL_BG, FP_COL_TEXT);
+#endif
     }
 
     void flashProgressEnd(bool ok)
@@ -2283,8 +2305,12 @@ const char *storage_get_flash_manufacturer_name(uint8_t manufacturerId)
         {
             // An arcade cache counts the bytes it programs against the size of
             // the slot it erased, which ends a little short of 100%.
+#if FRENS_GFX_MENU
+            MenuGfx::drawProgress({nullptr, nullptr, 0, 0, true}, false);
+#else
             progress_bar_draw_status("Done", FP_COL_TEXT, FP_COL_BG);
             progress_bar_draw(1, 1, FP_COL_FILL, FP_COL_BG, FP_COL_TEXT);
+#endif
             uint64_t until = time_us_64() + FP_DONE_MIN_US;
 #if FRENS_HDMI // an LCD shows the screen at once
             if (flashProgressVideoStartUs != 0 &&

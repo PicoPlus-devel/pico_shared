@@ -51,6 +51,14 @@ add_subdirectory(drivers/lwmem)
 add_subdirectory(drivers/pico_psram)
 add_subdirectory(drivers/pico_hdmi)
 
+# The graphical menu (menu_gfx.h, menu_browser.h): an application asks for it with
+# set(FRENS_GFX_MENU 1) before it adds this directory. RP2350 only, and only while the application
+# has initAll() use a framebuffer; everything else keeps the text menu.
+if (FRENS_GFX_MENU AND PICO_PLATFORM MATCHES "rp2350")
+    target_sources(pico_shared INTERFACE menu_gfx.cpp menu_browser.cpp)
+    target_compile_definitions(pico_shared INTERFACE FRENS_GFX_MENU=1)
+endif()
+
 target_include_directories(pico_shared INTERFACE
         .
 )

@@ -229,6 +229,7 @@ namespace FrensSettings
         settings.lcd.view = (uint8_t)LcdView::ORIGINAL;
         settings.lcd.tearFree = 0; // default: continuous refresh, faster
         settings.lcd.reserved = 0;
+        settings.lcd.menuTheme = 0; // default: dark
         if (emulatorType == emulators::ARCADE)
         {
             // All arcade games share one settings file, so they share one currentDir as well.

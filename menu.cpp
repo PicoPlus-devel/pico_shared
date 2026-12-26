@@ -33,6 +33,10 @@
 #include <stdint.h>
 #include "wavplayer.h"
 #include "volumetune.h"
+#if FRENS_GFX_MENU
+#include "menu_browser.h"
+#include "introtune.h"
+#endif
 const int8_t *g_settings_visibility;
 const uint8_t *g_available_screen_modes;
 
@@ -183,6 +187,16 @@ int8_t menuScreenRows = MAX_SCREEN_ROWS;
 static int8_t s_rowOffset = 0;
 static int8_t s_colOffset = 0;
 static int8_t s_marginColor = CBLACK;
+#if FRENS_GFX_MENU
+// A screen of the graphical menu (menu_gfx.h) is shown, so the character grid is not drawn. Every
+// text screen starts with ClearScreen(), which takes the screen back.
+static bool s_gfxShown = false;
+// What is on the screen now is not of the graphical menu, or not to be seen behind a box
+static bool s_gfxClear = true;
+// The settings and save states of a running game: its picture stays in sight behind them, also
+// behind the text screens
+static bool s_overGame = false;
+#endif
 
 void menuApplyOverscan(int mode)
 {
@@ -191,6 +205,86 @@ void menuApplyOverscan(int mode)
     menuScreenRows = MAX_SCREEN_ROWS - 2 * s_rowOffset;
     menuScreenCols = MAX_SCREEN_COLS - 2 * s_colOffset;
 }
+
+#if FRENS_GFX_MENU
+static inline MenuGfx::Paint gfxPaint()
+{
+    return s_overGame ? MenuGfx::Paint::GLASS : MenuGfx::Paint::OPAQUE;
+}
+
+// Where and in which colors the graphical menu draws. Again after the overscan setting or the
+// theme has changed. The theme takes the place of the two menu colors: those go to their default,
+// by which gridInks() knows what is text and what is background.
+static void gfxLayout(int theme)
+{
+    if (!Frens::Video::fbActive())
+        return;
+    settings.fgcolor = DEFAULT_FGCOLOR;
+    settings.bgcolor = DEFAULT_BGCOLOR;
+    MenuGfx::begin([](int y) { return Frens::Video::fbLine(y); }, theme, s_colOffset * FONT_CHAR_WIDTH,
+                   s_rowOffset * FONT_CHAR_HEIGHT);
+}
+
+// Makes the screen ready for a box of the graphical menu, which leaves the rest as it is: the
+// game, the rom browser or the plain background.
+static void gfxBox(int x0, int y0, int x1, int y1)
+{
+    if (s_overGame)
+        MenuGfx::glassArea(x0, y0, x1, y1);
+    else if (s_gfxClear)
+        MenuGfx::clear();
+    s_gfxClear = false;
+    s_gfxShown = true;
+}
+
+static void gfxMessage(const MenuGfx::Message &m)
+{
+    int x0, y0, x1, y1;
+    gfxLayout(settings.lcd.menuTheme);
+    MenuGfx::messageBox(m, x0, y0, x1, y1);
+    gfxBox(x0, y0, x1, y1);
+    MenuGfx::drawMessage(m, gfxPaint());
+}
+
+// The panel of the settings, the save states and the recent games, all but its rows
+static void gfxPanel(const MenuGfx::Settings &panel)
+{
+    int x0, y0, x1, y1;
+    MenuGfx::settingsBox(x0, y0, x1, y1);
+    gfxBox(x0, y0, x1, y1);
+    MenuGfx::drawSettings(panel, gfxPaint());
+}
+
+// The settings and the save states of a running game: before and after
+static void gfxOverGame()
+{
+    gfxLayout(settings.lcd.menuTheme);
+    s_overGame = s_gfxShown = Frens::Video::fbActive();
+}
+static void gfxBackToGame()
+{
+    MenuGfx::glassOff();
+    s_overGame = false;
+    s_gfxShown = s_gfxClear = true;
+}
+
+// The colors of the text screens: their text and background follow the theme, black screens and
+// boxes with a color of their own stay as they are.
+static void gridInks(int f, int b, WORD &fg, WORD &bg)
+{
+    auto ink = [](MenuGfx::Ink i) { return MenuGfx::ink(i, gfxPaint()); };
+    if (b == DEFAULT_BGCOLOR)
+    {
+        bg = ink(MenuGfx::BG);
+        fg = f == CRED ? ink(MenuGfx::WARN) : f == CBLUE ? ink(MenuGfx::STAR) : f == DEFAULT_FGCOLOR || f == CWHITE ? ink(MenuGfx::TEXT) : fg;
+    }
+    else if (b == DEFAULT_FGCOLOR && f != b)
+    {
+        bg = ink(MenuGfx::ACCENT);
+        fg = ink(MenuGfx::ON_ACCENT);
+    }
+}
+#endif
 
 static char *selectedRomOrFolder;
 static bool errorInSavingRom = false;
@@ -555,7 +649,14 @@ void RomSelect_DrawLine(int line, int selectedRow, int pixelsToSkip = 0)
     pixelsToSkip %= SCREENWIDTH;
     auto pixelRow = WorkLineRom + pixelsToSkip;
     int firstBit = pixelsToSkip % FONT_CHAR_WIDTH;
+#if FRENS_GFX_MENU
+    const bool themed = Frens::Video::fbActive();
+    WORD marginColor = NesMenuPalette[s_marginColor];
+    if (themed)
+        gridInks(s_marginColor, s_marginColor, fgcolor, marginColor);
+#else
     const WORD marginColor = NesMenuPalette[s_marginColor];
+#endif
     // Row of the logical grid; out of range on the blank overscan rows.
     int row = line / FONT_CHAR_HEIGHT - s_rowOffset;
     bool rowInGrid = row >= 0 && row < SCREEN_ROWS;
@@ -587,6 +688,12 @@ void RomSelect_DrawLine(int line, int selectedRow, int pixelsToSkip = 0)
             fgcolor = NesMenuPalette[screenBuffer[charIndex].fgcolor];
             bgcolor = NesMenuPalette[screenBuffer[charIndex].bgcolor];
         }
+#if FRENS_GFX_MENU
+        if (themed && row == selectedRow)
+            gridInks(DEFAULT_BGCOLOR, DEFAULT_FGCOLOR, fgcolor, bgcolor);
+        else if (themed)
+            gridInks(screenBuffer[charIndex].fgcolor, screenBuffer[charIndex].bgcolor, fgcolor, bgcolor);
+#endif
 
         int rowInChar = line % FONT_CHAR_HEIGHT;
         char fontSlice = getcharslicefrom8x8font(c, rowInChar); // font_8x8[(c - FONT_FIRST_ASCII) + (rowInChar)*FONT_N_CHARS];
@@ -646,6 +753,22 @@ void drawline(int scanline, int selectedRow, int w = 0, int h = 0, uint16_t *ima
     Frens::Video::lineBegin(ln, scanline);
     WorkLineRom = ln.px;
 
+#if FRENS_GFX_MENU
+    if (Frens::Video::fbActive())
+    {
+        s_gfxClear = true;
+        if (!imagebuffer && !imagex && !imagey)
+        {
+            if (s_overGame)
+                MenuGfx::glassArea(0, 0, MenuGfx::WIDTH, MenuGfx::HEIGHT);
+            WorkLineRom = MenuGfx::lineBuffer();
+            RomSelect_DrawLine(scanline, selectedRow);
+            MenuGfx::putLine(ln.px, gfxPaint());
+            Frens::Video::lineEnd(ln, scanline);
+            return;
+        }
+    }
+#endif
     auto offset = 0;
     bool validImage = (imagebuffer != nullptr) && (w > 0 && w <= SCREENWIDTH && h > 0 && h <= SCREENHEIGHT);
     if (validImage)
@@ -812,6 +935,10 @@ void DrawScreen(int selectedRow, int w = 0, int h = 0, uint16_t *imagebuffer = n
     char s[MAX_SCREEN_COLS + 1];
     char buttonLabel1[2];
     char buttonLabel2[2];
+#if FRENS_GFX_MENU
+    if (s_gfxShown)
+        return;
+#endif
     getButtonLabels(buttonLabel1, buttonLabel2);
     if (selectedRow != -1)
     {
@@ -901,6 +1028,9 @@ void DrawScreen(int selectedRow, int w = 0, int h = 0, uint16_t *imagebuffer = n
 void ClearScreen(int color)
 {
     s_marginColor = color;
+#if FRENS_GFX_MENU
+    s_gfxShown = false;
+#endif
     for (auto i = 0; i < SCREENBUFCELLS; i++)
     {
         screenBuffer[i].bgcolor = color;
@@ -1017,6 +1147,10 @@ void displayRoms(Frens::RomLister &romlister, int startIndex)
 
 static inline void drawAllLines(int selected)
 {
+#if FRENS_GFX_MENU
+    if (s_gfxShown)
+        return;
+#endif
     for (int lineNr = 0; lineNr < 240; ++lineNr)
     {
         drawline(lineNr, selected);
@@ -1096,6 +1230,11 @@ static inline int centerColClamped(int textLen)
 static void showMessageBox(const char *message1, unsigned short fgcolor, const char *message2, const char *message3)
 {
 
+#if FRENS_GFX_MENU
+    if (Frens::Video::fbActive())
+        gfxMessage({nullptr, {message1, message2, message3}, 3, fgcolor == CRED, nullptr});
+    else
+#endif
     ClearScreen(settings.bgcolor);
     waitForNoButtonPress();
     int row = SCREEN_ROWS / 2 - 1;
@@ -1146,6 +1285,14 @@ static bool showDialogYesNo(const char *message)
     row += 1;
     snprintf(tmpMsg, sizeof(tmpMsg), "%s:No_", buttonLabel2);
     putText(centerColClamped(strlen(tmpMsg)), row, tmpMsg, settings.fgcolor, settings.bgcolor);
+#if FRENS_GFX_MENU
+    if (Frens::Video::fbActive())
+    {
+        char keys[16];
+        snprintf(keys, sizeof(keys), "%s Yes  %s No", buttonLabel1, buttonLabel2);
+        gfxMessage({nullptr, {message}, 1, false, keys});
+    }
+#endif
     waitForNoButtonPress();
     DWORD waitPad;
     while (true)
@@ -1345,6 +1492,15 @@ static bool showWarningDialog(const char *title, const char *const lines[], int 
     row += 1;
     snprintf(msg, sizeof(msg), "%s:Undo", buttonLabel2);
     putText(centerColClamped(strlen(msg)), row, msg, settings.fgcolor, settings.bgcolor);
+#if FRENS_GFX_MENU
+    if (Frens::Video::fbActive())
+    {
+        MenuGfx::Message m = {title, {}, std::min(lineCount, 8), true, msg};
+        std::copy(lines, lines + m.count, m.lines);
+        snprintf(msg, sizeof(msg), "%s Continue  %s Undo", buttonLabel1, buttonLabel2);
+        gfxMessage(m);
+    }
+#endif
 
     waitForNoButtonPress();
     DWORD waitPad;
@@ -2011,8 +2167,79 @@ void DisplayFatalError(char *error)
     }
 }
 
+#if FRENS_GFX_MENU
+// The tune goes where a game's sound goes. Without a tune: silence
+static void gfxPlayTune(introtune::Tune *tune)
+{
+    if (!settings.flags.audioEnabled)
+        return;
+#if EXT_AUDIO_IS_ENABLED
+    if (settings.flags.useExtAudio || Frens::isHeadPhoneJackConnected())
+    {
+#if USE_SPI_AUDIO
+        int n = volumetune::RATE / 60;
+#else
+        int n = EXT_AUDIO_GET_FREE();
+#endif
+        for (n = n < 2048 ? n : 2048; n > 0; n--)
+        {
+            const int16_t s = tune ? tune->nextSample() : 0;
+            EXT_AUDIO_ENQUEUE_SAMPLE(s, s);
+        }
+        return;
+    }
+#endif
+    Frens::Video::audioWrite(Frens::Video::audioFreeSamples(),
+                             [&](int &l, int &r) __attribute__((always_inline)) { l = r = tune ? tune->nextSample() : 0; });
+}
+
+// A monitor needs a few seconds before it shows the picture, and is silent until then. It does
+// not tell when it is ready; 4 s was chosen by ear on HW_CONFIG 2 (3.5 s was a little early). An LCD is there at once.
+#if FRENS_HDMI || FRENS_VIDEO_PICODVI
+static constexpr uint64_t INTRO_TUNE_US = 4000 * 1000;
+#else
+static constexpr uint64_t INTRO_TUNE_US = 0;
+#endif
+
+static void gfxSplashScreen()
+{
+    char version[30];
+    MenuGfx::Splash page = {};
+    splashPage(page);
+    page.version = getVersionString(version, sizeof(version), true);
+    MenuGfx::drawSplash(page);
+    s_gfxClear = true;
+    introtune::Tune tune;
+    bool playing = false;
+    DWORD pad = 0;
+    for (int frames = 0; frames < 1000 && !pad; frames++)
+    {
+        Menu_LoadFrame();
+        playing = playing || Frens::videoRunningUs() >= INTRO_TUNE_US;
+        // Silence until then, as real samples: the silence the HSTX driver sends by itself has no
+        // channel status, and a strict TV may keep its sound off until it gets that.
+        gfxPlayTune(playing ? &tune : nullptr);
+        RomSelect_PadState(&pad);
+    }
+    // Cut short by a button: a quick fade, before the rom list keeps the CPU busy
+    tune.release();
+    for (int frames = 0; frames < 6 && playing && !tune.done(); frames++)
+    {
+        Menu_LoadFrame();
+        gfxPlayTune(&tune);
+    }
+}
+#endif
+
 void showSplashScreen()
 {
+#if FRENS_GFX_MENU
+    if (Frens::Video::fbActive())
+    {
+        gfxSplashScreen();
+        return;
+    }
+#endif
     DWORD PAD1_Latch;
     // Every emulator lays its splash out for all 30 rows. Its text already stays off the
     // edges; only the colored border is drawn there.
@@ -2547,6 +2774,16 @@ int showartwork(uint32_t crc, FSIZE_t romsize)
 }
 static void showLoadingScreen(const char *message = nullptr, int framesToWait = 0)
 {
+#if FRENS_GFX_MENU
+    if (Frens::Video::fbActive())
+    {
+        gfxMessage({nullptr, {message ? message : "Loading..."}, 1, false, nullptr});
+        do
+            Menu_LoadFrame();
+        while (framesToWait-- > 0);
+        return;
+    }
+#endif
 #if !HSTX
     if (Frens::isFrameBufferUsed())
     {
@@ -2959,6 +3196,72 @@ static bool ensureSaveStateDirectories(uint32_t crc)
 /// @param loadstatefunc The function to call to load a state
 /// @param extraMessage Extra message to display at the bottom of the menu
 /// @return false when a save state failed to load. True otherwise.
+#if FRENS_GFX_MENU
+static const char *gfxDisplayName()
+{
+#if FRENS_LCD
+    return "LCD";
+#elif HSTX
+    return video_output_get_dvi_mode() ? "DVI" : "HDMI";
+#else
+    return "HDMI";
+#endif
+}
+
+// SELECT, as the pads without one call the button that does the same
+static const char *gfxSelectName()
+{
+    const char *pad = connectedGamePadName[0];
+    return pad && (!strcmp(pad, "Genesis Mini 2") || !strcmp(pad, "MDArcade")) ? "MODE"
+           : pad && !strncmp(pad, "Genesis", 7)                                ? "C"
+                                                                               : "SELECT";
+}
+
+// The save states on the panel of the settings. confirm: 1 = overwrite the selected one? 2 =
+// delete it?
+static void __attribute__((noinline)) gfxSaveStates(const uint8_t *slots, bool autoUsed, bool autoOn, int selected, bool saved, int confirm, const char *extra)
+{
+    using S = MenuGfx::Setting;
+    char name[24], keys[64], open[2], back[2];
+    const int autoRow = MAXSAVESTATESLOTS, quickRow = MAXSAVESTATESLOTS - 1;
+    const bool used = selected == autoRow ? autoUsed : slots[selected];
+    MenuGfx::Settings panel = {};
+
+    getButtonLabels(open, back);
+    if (confirm)
+        snprintf(keys, sizeof(keys), "%s %s  %s Cancel", open, confirm == 1 ? "Overwrite" : "Delete", back);
+    else if (used)
+        snprintf(keys, sizeof(keys), "%s Save  %s Back\nSTART Load  %s Delete", open, back, gfxSelectName());
+    else
+        snprintf(keys, sizeof(keys), "%s Save  %s Back\n", open, back);
+    panel.title = "Save states";
+    panel.help = confirm == 1            ? "Overwrite this save state?"
+                 : confirm == 2          ? "Delete this save state?"
+                 : selected == autoRow   ? "LEFT/RIGHT: on or off. Saves when you quit, loads at the next start"
+                 : selected == quickRow  ? "In the game: START + DOWN saves it, START + UP loads it"
+                                         : extra;
+    panel.keys = keys;
+    panel.count = autoRow + 1;
+    panel.selected = selected;
+    panel.button = MenuGfx::NO_BUTTONS;
+    panel.warn = confirm != 0;
+    panel.rows = MenuGfx::settingsRows(panel);
+    gfxPanel(panel);
+    for (int i = 0; i <= autoRow; i++)
+    {
+        const char *state = i == selected && saved ? "Saved" : (i == autoRow ? autoUsed : slots[i]) ? "Used" : "Empty";
+        if (i == autoRow)
+        {
+            snprintf(name, sizeof(name), "Auto save  (%s)", state);
+            MenuGfx::drawSetting(panel, i, {S::SWITCH, name, autoOn ? "ON" : "OFF", autoOn}, gfxPaint());
+            continue;
+        }
+        snprintf(name, sizeof(name), i == quickRow ? "Quick save" : "Slot %d", i);
+        MenuGfx::drawSetting(panel, i, {S::INFO, name, state, 0}, gfxPaint());
+    }
+}
+#endif
+
 bool showSaveStateMenu(int (*savestatefunc)(const char *path), int (*loadstatefunc)(const char *path), const char *extraMessage, SaveStateTypes quickSave)
 {
     bool saveStateLoadedOK = true;
@@ -2975,6 +3278,9 @@ bool showSaveStateMenu(int (*savestatefunc)(const char *path), int (*loadstatefu
     auto crc = Frens::getCrcOfLoadedRom();
     Frens::Video::marginsSuspend(margintop, marginbottom);
     scaleMode8_7_ = Frens::applyScreenMode(ScreenMode::NOSCANLINE_1_1);
+#if FRENS_GFX_MENU
+    gfxOverGame();
+#endif
     getAutoSaveStatePath(tmppath, sizeof(tmppath));
     bool autosaveFileExists = Frens::fileExists(tmppath);
     // Handle quicksave and quick load
@@ -3112,6 +3418,13 @@ bool showSaveStateMenu(int (*savestatefunc)(const char *path), int (*loadstatefu
         // confirmType: 0 none, 1 overwrite, 2 delete
         auto redraw = [&](int confirmType = 0, int confirmSlot = -1)
         {
+#if FRENS_GFX_MENU
+            if (s_overGame)
+            {
+                gfxSaveStates(saveslots, autosaveFileExists, autosaveEnabled, selected, saved, confirmSlot < 0 ? 0 : confirmType, extraMessage);
+                return;
+            }
+#endif
             char linebuf[48];
             ClearScreen(settings.bgcolor);
             getButtonLabels(buttonLabel1, buttonLabel2);
@@ -3451,6 +3764,11 @@ bool showSaveStateMenu(int (*savestatefunc)(const char *path), int (*loadstatefu
             }
         }
     }
+#if FRENS_GFX_MENU
+    if (s_overGame)
+        gfxBackToGame();
+    else
+#endif
     ClearScreen(CBLACK);
     waitForNoButtonPress();
 
@@ -3473,6 +3791,75 @@ bool showSaveStateMenu(int (*savestatefunc)(const char *path), int (*loadstatefu
 // showSaveStateMenu this function must therefore NOT allocate screenBuffer and
 // must NOT touch applyScreenMode / the dvi blank settings: doing so would leak
 // the menu's buffer and swap the pointer under it.
+// The info screen of the game that is selected in the rom browser, or of a recent game. Returns
+// what showartwork() does: 0 = back, 1 = start the game, 2 = start the screen saver.
+#if FRENS_GFX_MENU
+static int __attribute__((noinline)) showInfo(const Frens::Recent::Entry *recent = nullptr)
+{
+    char open[2], back[2], buttons[24];
+    DWORD pad;
+    int start = -1;
+    uint8_t keys = 0;
+
+    if (recent)
+        MenuBrowser::infoOpen(Frens::Recent::displayName(*recent), recent->crc, recent->size);
+    else
+        MenuBrowser::infoOpen();
+    s_gfxShown = true;
+    s_gfxClear = false;
+    while (true)
+    {
+        const int frame = Menu_LoadFrame();
+        getButtonLabels(open, back);
+        snprintf(buttons, sizeof(buttons), "%s Play  %s Back", open, back);
+        MenuBrowser::infoFrame(keys, buttons);
+        RomSelect_PadState(&pad);
+        if (start < 0 || pad)
+            start = frame;
+        if (pad & (A | START))
+            return 1;
+        if (pad & B)
+            return 0;
+        if (frame - start > 3600)
+            return 2;
+        keys = (pad & UP)      ? MenuBrowser::INFO_UP
+               : (pad & DOWN)  ? MenuBrowser::INFO_DOWN
+               : (pad & LEFT)  ? MenuBrowser::INFO_PAGE_UP
+               : (pad & RIGHT) ? MenuBrowser::INFO_PAGE_DOWN
+                               : 0;
+    }
+}
+#endif
+
+#if FRENS_GFX_MENU
+// The recently played games on the panel of the settings; confirm: remove the selected one?
+static void __attribute__((noinline)) gfxRecentGames(const Frens::Recent::List *list, int selected, bool confirm, int flashed, int &first)
+{
+    char keys[56], open[2], back[2];
+    MenuGfx::Settings panel = {};
+
+    getButtonLabels(open, back);
+    if (confirm)
+        snprintf(keys, sizeof(keys), "%s Remove  %s Cancel", open, back);
+    else
+        snprintf(keys, sizeof(keys), "%s Play  %s Back\n%s%s Remove", open, back, isArtWorkEnabled() ? "START Info  " : "", gfxSelectName());
+    panel.title = "Recently played";
+    // The whole name: the row may be too short for it
+    panel.help = confirm ? "Remove this game from the list?" : Frens::Recent::displayName(list->items[selected]);
+    panel.keys = keys;
+    panel.count = list->count;
+    panel.selected = selected;
+    panel.button = MenuGfx::NO_BUTTONS;
+    panel.warn = confirm;
+    panel.rows = MenuGfx::settingsRows(panel);
+    panel.first = first = MenuGfx::scrollTo(first, selected, panel.rows, panel.count, false);
+    gfxPanel(panel);
+    for (int i = 0; i < list->count; i++)
+        MenuGfx::drawSetting(panel, i, {MenuGfx::Setting::INFO, Frens::Recent::displayName(list->items[i]), i == flashed ? "In flash" : "", 0},
+                             gfxPaint());
+}
+#endif
+
 static int showRecentGamesMenu(char *outPath, size_t outPathSize)
 {
     Frens::Recent::List *list = Frens::Recent::load();
@@ -3499,8 +3886,18 @@ static int showRecentGamesMenu(char *outPath, size_t outPathSize)
     bool done = false;
     DWORD pad = 0;
 
+#if FRENS_GFX_MENU
+    int panelFirst = 0;
+#endif
     auto redraw = [&](int confirmIndex = -1)
     {
+#if FRENS_GFX_MENU
+        if (Frens::Video::fbActive())
+        {
+            gfxRecentGames(list, selected, confirmIndex >= 0, flashedIdx, panelFirst);
+            return;
+        }
+#endif
         char linebuf[MAX_SCREEN_COLS + 8];
         ClearScreen(settings.bgcolor);
         getButtonLabels(buttonLabel1, buttonLabel2);
@@ -3674,7 +4071,14 @@ static int showRecentGamesMenu(char *outPath, size_t outPathSize)
         }
         else if ((pad & START) && isArtWorkEnabled())
         {
+#if FRENS_GFX_MENU
+            const int action = Frens::Video::fbActive() ? showInfo(&list->items[selected])
+                                                        : showartwork(list->items[selected].crc, list->items[selected].size);
+            s_gfxClear = true; // not to be seen around the panel
+            if (action == 1)
+#else
             if (showartwork(list->items[selected].crc, list->items[selected].size) == 1)
+#endif
             {
                 strncpy(outPath, list->items[selected].path, outPathSize - 1);
                 outPath[outPathSize - 1] = 0;
@@ -3693,6 +4097,9 @@ static int showRecentGamesMenu(char *outPath, size_t outPathSize)
         }
     }
 
+#if FRENS_GFX_MENU
+    if (!Frens::Video::fbActive())
+#endif
     ClearScreen(settings.bgcolor);
     waitForNoButtonPress();
     Frens::Recent::free(list);
@@ -4252,6 +4659,172 @@ bool menuCassettePrompt(int wantRecord)
     return ok;
 }
 
+#if FRENS_GFX_MENU
+// The panel of the settings shows the options in groups, each with a heading but the first
+static const char *const s_settingGroups[] = {"", "Display", "Sound", "Controls", "Disk System", "Options", "Menu", "System"};
+static int settingGroup(int option)
+{
+    switch (option)
+    {
+    case MOPT_SCREENMODE:
+    case MOPT_SCANLINES:
+    case MOPT_SCANLINE_TYPE:
+    case MOPT_FPS_OVERLAY:
+    case MOPT_FRAMESKIP:
+    case MOPT_DISPLAY_MODE:
+    case MOPT_DMG_PALETTE:
+    case MOPT_BORDER_MODE:
+    case MOPT_SPRITE_LIMIT:
+    case MOPT_NES_PALETTE:
+    case MOPT_TATE_MODE:
+    case MOPT_TEAR_FREE:
+#if LCD_ST7789
+    case MOPT_LCD_INVERT:
+#endif
+        return 1;
+    case MOPT_AUDIO_ENABLE:
+    case MOPT_EXTERNAL_AUDIO:
+    case MOPT_VOLUME_CONTROL:
+    case MOPT_FRUITJAM_VUMETER:
+    case MOPT_FM_AUDIO:
+        return 2;
+    case MOPT_RAPID_FIRE_ON_A:
+    case MOPT_RAPID_FIRE_ON_B:
+    case MOPT_BUTTON_LAYOUT:
+    case MOPT_GENESIS_PAD:
+    case MOPT_SERIAL_KEYBOARD:
+        return 3;
+    case MOPT_AUTO_INSERT_FDS_DISK_A:
+    case MOPT_AUTO_SWAP_FDS_DISK:
+        return 4;
+    case MOPT_FONT_COLOR: // the theme, here
+    case MOPT_MENU_OVERSCAN:
+        return 6;
+    case MOPT_OVERCLOCK:
+    case MOPT_DISABLE_PSRAM:
+    case MOPT_DATE_TIME:
+    case MOPT_CONTROLLER_TEST:
+    case MOPT_ENTER_BOOTSEL_MODE:
+    case MOPT_USB_DRIVE_MODE:
+        return 7;
+    default: // the emulator's own options, which it keeps in a settings file of its own
+        return option >= MOPT_COUNT ? 5 : 0;
+    }
+}
+
+// Puts the options in the order of their groups and leaves out the second menu color: the theme
+// takes the place of both. Returns how many are left.
+static int groupSettings(int *options, int count)
+{
+    int n = 0;
+    for (int i = 0; i < count; i++)
+    {
+        const int option = options[i], group = settingGroup(option);
+        if (option == MOPT_FONT_BACK_COLOR)
+            continue;
+        int at = n++;
+        for (; at > 0 && settingGroup(options[at - 1]) > group; at--)
+            options[at] = options[at - 1];
+        options[at] = option;
+    }
+    return n;
+}
+
+// An option that opens or does something when it is chosen
+static bool settingIsAction(int option)
+{
+    return option == MOPT_EXIT_GAME || option == MOPT_RESET_GAME || option == MOPT_REBOOT_TO_LOADER || option == MOPT_SAVE_RESTORE_STATE ||
+           option == MOPT_RECENT_GAMES || option == MOPT_CONTROLLER_TEST || option == MOPT_ENTER_BOOTSEL_MODE ||
+           option == MOPT_USB_DRIVE_MODE || option == MOPT_DATE_TIME || option == MOPT_CASSETTE;
+}
+
+// How an option is drawn: a switch, a slider, a value to choose
+static MenuGfx::Setting gfxSetting(int option, const char *label, const char *value, const struct settings &working)
+{
+    using S = MenuGfx::Setting;
+    static const char *const switches[][2] = {{"OFF", "ON"}, {"NO", "YES"}, {"Disable", "Enable"}};
+    if (option == MOPT_FONT_COLOR)
+        return {S::CHOICE, "Theme", MenuGfx::themes[working.lcd.menuTheme % MenuGfx::THEMES].name, 0};
+    if (option == MOPT_NES_PALETTE) // below their heading these can be shorter
+        label = "Palette";
+    if (option == MOPT_AUTO_INSERT_FDS_DISK_A)
+        label = "Insert disk 1 at start";
+    if (option == MOPT_AUTO_SWAP_FDS_DISK)
+        label = "Swap side automatically";
+    if (option == MOPT_VOLUME_CONTROL)
+        return {S::SLIDER, label, value, (working.volumeLevel - FRENS_VOLUME_MIN) * 100 / (FRENS_VOLUME_MAX - FRENS_VOLUME_MIN)};
+    if (settingIsAction(option))
+        return {S::ACTION, label, value, 0};
+    const char *const *names = option >= MOPT_COUNT ? s_emuOptions[option - MOPT_COUNT].choice_names : nullptr;
+    if (names && s_emuOptions[option - MOPT_COUNT].count != 2)
+        return {S::CHOICE, label, value, 0};
+    for (auto &sw : switches)
+        for (int on = 0; on < 2; on++)
+            if (names ? !strcasecmp(names[0], sw[0]) && !strcasecmp(names[1], sw[1]) && value == names[on] : !strcmp(value, sw[on]))
+                return {S::SWITCH, label, value, on};
+    return {S::CHOICE, label, value, 0};
+}
+
+// The texts of the panel and what part of the list it shows. selected -1: the buttons.
+static void __attribute__((noinline)) gfxSettings(MenuGfx::Settings &panel, const int *options, int count, int selected, int button, bool changed, const struct settings &working)
+{
+    static const char *const buttonHelp[] = {"Keep the changes", "Leave without the changes", "Set everything back to the defaults"};
+    static char keys[56]; // the panel keeps a pointer
+    const int option = selected < 0 ? -1 : options[selected];
+    char ok[2], back[2];
+    bool heading = false;
+
+    getButtonLabels(ok, back);
+    panel.title = "Settings";
+    panel.note = gfxDisplayName();
+    panel.button = button;
+    panel.changed = changed;
+    panel.count = 0;
+    panel.selected = -1;
+    for (int i = 0, group = 0; i < count; i++)
+    {
+        const bool first = settingGroup(options[i]) != group;
+        group = settingGroup(options[i]);
+        panel.count += first;
+        if (i == selected)
+        {
+            panel.selected = panel.count;
+            heading = first;
+        }
+        panel.count++;
+    }
+
+    if (option < 0)
+    {
+        panel.help = buttonHelp[button];
+        snprintf(keys, sizeof(keys), "<> Choose  %s Confirm  %s Back", ok, back);
+    }
+    else
+    {
+        panel.help = option >= MOPT_COUNT            ? s_emuOptions[option - MOPT_COUNT].description
+                     : option == MOPT_FONT_COLOR     ? "The colors of this menu"
+                     : option == MOPT_NES_PALETTE && s_paletteList->descriptions && working.flags.nesPalette < s_paletteList->count
+                         ? s_paletteList->descriptions[working.flags.nesPalette]
+#if FRENS_LCD
+                     : option == MOPT_SCREENMODE ? "How the game picture fills the screen" // the LCD's views, no scanlines
+#endif
+                                                 : g_settings_descriptions[option];
+        if (settingIsAction(option))
+            snprintf(keys, sizeof(keys), "%s Select  %s Back  %s Save", ok, back, gfxSelectName());
+        else if (option == MOPT_FDS_DISK_SWAP || option == MOPT_DISK)
+            snprintf(keys, sizeof(keys), "<> Choose  %s Select  %s Back", ok, back);
+        else
+            snprintf(keys, sizeof(keys), "<> Change  %s Back  %s Save", back, gfxSelectName());
+    }
+    panel.keys = keys;
+    panel.rows = MenuGfx::settingsRows(panel);
+    if (selected >= 0)
+        panel.first = MenuGfx::scrollTo(panel.first, panel.selected, panel.rows, panel.count, heading);
+    else
+        panel.first = MenuGfx::scrollTo(panel.first, panel.first, panel.rows, panel.count, false);
+}
+#endif
+
 int showSettingsMenu(bool calledFromGame)
 {
     bool settingsChanged = false;
@@ -4321,6 +4894,10 @@ int showSettingsMenu(bool calledFromGame)
 #endif
         scaleMode8_7_ = Frens::applyScreenMode(ScreenMode::NOSCANLINE_1_1);
     }
+#if FRENS_GFX_MENU
+    const bool graphic = Frens::Video::fbActive();
+    gfxLayout(settings.lcd.menuTheme);
+#endif
 
     // Local working copy of settings.
     struct settings *workingDyn = (struct settings *)Frens::f_malloc(sizeof(settings));
@@ -4536,6 +5113,16 @@ int showSettingsMenu(bool calledFromGame)
         visibleIndices[visibleCount++] = MOPT_USB_DRIVE_MODE;
     }
 #endif
+#if FRENS_GFX_MENU
+    MenuGfx::Settings panel = {};
+    int shownTheme = settings.lcd.menuTheme;
+    if (graphic)
+    {
+        visibleCount = groupSettings(visibleIndices, visibleCount);
+        if (calledFromGame)
+            gfxOverGame();
+    }
+#endif
     // Layout rows (option list is a scrollable window of optionWindowSize rows):
     //   title, blank,
     //   upIndicatorRow,
@@ -4619,6 +5206,24 @@ int showSettingsMenu(bool calledFromGame)
                 firstVisibleOption = keepLast - keepWindow + 1;
         }
         ClearScreen(CWHITE); // Always white background
+#if FRENS_GFX_MENU
+        int panelRow = 0, panelGroup = 0;
+        if (graphic)
+        {
+            // The panel scrolls by itself: its headings are rows too. The loop below goes over
+            // all options and draws those that are in sight.
+            firstVisibleOption = 0;
+            optionWindowSize = visibleCount;
+            if (shownTheme != working.lcd.menuTheme)
+            {
+                shownTheme = working.lcd.menuTheme;
+                gfxLayout(shownTheme);
+                s_gfxClear = true; // the rom browser behind the panel has the other colors
+            }
+            gfxSettings(panel, visibleIndices, visibleCount, onActionRow ? -1 : selectedOptionIndex, actionSubSelect, settingsChanged, working);
+            gfxPanel(panel);
+        }
+#endif
 
         int row = 0;
         showhdmilabel();
@@ -4643,6 +5248,21 @@ int showSettingsMenu(bool calledFromGame)
             int optIndex = visibleIndices[vi];
             const char *label = "";
             const char *value = "";
+#if FRENS_GFX_MENU
+            if (graphic)
+            {
+                if (settingGroup(optIndex) != panelGroup)
+                {
+                    panelGroup = settingGroup(optIndex);
+                    MenuGfx::drawSetting(panel, panelRow++, {MenuGfx::Setting::GROUP, s_settingGroups[panelGroup], "", 0}, gfxPaint());
+                }
+                if (panelRow < panel.first || panelRow >= panel.first + panel.rows)
+                {
+                    panelRow++;
+                    continue;
+                }
+            }
+#endif
             if (optIndex >= MOPT_COUNT)
             {
                 int k = optIndex - MOPT_COUNT;
@@ -5152,9 +5772,20 @@ int showSettingsMenu(bool calledFromGame)
                 value = "";
                 break;
             }
+#if FRENS_GFX_MENU
+            if (graphic)
+            {
+                MenuGfx::drawSetting(panel, panelRow++, gfxSetting(optIndex, label, value, working), gfxPaint());
+                continue;
+            }
+#endif
             snprintf(line, sizeof(line), "%s%s%s", label, (optIndex == MOPT_EXIT_GAME || optIndex == MOPT_SAVE_RESTORE_STATE || optIndex == MOPT_ENTER_BOOTSEL_MODE || optIndex == MOPT_REBOOT_TO_LOADER || optIndex == MOPT_RESET_GAME || optIndex == MOPT_CONTROLLER_TEST || optIndex == MOPT_RECENT_GAMES || optIndex == MOPT_USB_DRIVE_MODE) ? "" : ": ", value);
             putText(0, row++, line, CBLACK, CWHITE);
         }
+#if FRENS_GFX_MENU
+        if (graphic)
+            return;
+#endif
         // Down-scroll indicator (centered): shown when there are options below the window
         putText(SCREEN_COLS / 2, downIndicatorRow,
                 (firstVisibleOption + optionWindowSize < visibleCount) ? "v" : " ", CBLACK, CWHITE);
@@ -5329,6 +5960,10 @@ int showSettingsMenu(bool calledFromGame)
     wavplayer::reset();
 #endif
 
+#if FRENS_GFX_MENU
+    if (graphic)
+        redraw(); // already before the button is let go
+#endif
     waitForNoButtonPress();
     int startFrames = -1;
     while (!exitMenu)
@@ -5632,6 +6267,13 @@ int showSettingsMenu(bool calledFromGame)
                         break;
                     case MOPT_FONT_COLOR:
                     {
+#if FRENS_GFX_MENU
+                        if (graphic)
+                        {
+                            working.lcd.menuTheme = (working.lcd.menuTheme + (right ? 1 : MenuGfx::THEMES - 1)) % MenuGfx::THEMES;
+                            break;
+                        }
+#endif
                         if (right)
                         {
                             working.fgcolor = (working.fgcolor + 1) % 64;
@@ -6007,6 +6649,11 @@ int showSettingsMenu(bool calledFromGame)
     if (calledFromGame)
     {
 
+#if FRENS_GFX_MENU
+        if (graphic)
+            gfxBackToGame();
+        else
+#endif
         ClearScreen(CBLACK); // Removes artifacts from previous screen
         waitForNoButtonPress();
         Frens::f_free((void *)screenBuffer);
@@ -6042,17 +6689,98 @@ void setclockInFlashAndReboot(uint32_t freq, vreg_voltage voltage)
 // Keeps the highlighted rom on the list after the list got fewer rows, which is what
 // the "Overscan in menu" setting does. Moves the list instead of the highlight, so
 // the same rom stays selected.
+// The rows of the rom browser: LISTPAGE of them, from STARTROW to LISTEND
+#if FRENS_GFX_MENU
+#define LISTPAGE (Frens::Video::fbActive() ? MenuGfx::browserRows() : PAGESIZE)
+#define LISTEND (STARTROW + LISTPAGE - 1)
+#else
+#define LISTPAGE PAGESIZE
+#define LISTEND ENDROW
+#endif
+
 static void clampBrowserSelection()
 {
     if (settings.selectedRow < STARTROW)
     {
         settings.selectedRow = STARTROW;
     }
-    else if (settings.selectedRow > ENDROW)
+    else if (settings.selectedRow > LISTEND)
     {
-        settings.firstVisibleRowINDEX += settings.selectedRow - ENDROW;
-        settings.selectedRow = ENDROW;
+        settings.firstVisibleRowINDEX += settings.selectedRow - LISTEND;
+        settings.selectedRow = LISTEND;
     }
+}
+
+#if FRENS_GFX_MENU
+// The texts around the list, then one frame of the browser
+static void __attribute__((noinline)) browserFrame(Frens::RomLister &romlister)
+{
+    const int selected = settings.selectedRow - STARTROW + settings.firstVisibleRowINDEX;
+    const int count = (int)romlister.Count();
+    const Frens::RomLister::RomEntry *entry = selected >= 0 && selected < count ? &romlister.GetEntries()[selected] : nullptr;
+    const char *pad0 = connectedGamePadName[0], *pad1 = connectedGamePadName[1];
+    char open[2], back[2], pads[24];
+    const char *dot = entry && !entry->IsDirectory ? strrchr(entry->Path, '.') : nullptr;
+    const bool music = dot && !strcasecmp(dot, ".wav");
+    MenuBrowser::Look look = {};
+
+    look.path = settings.currentDir;
+    look.display = gfxDisplayName();
+    if (time_t now = frens_rtc_now())
+    {
+        struct tm t;
+        frens_rtc_to_tm(now, &t);
+        snprintf(look.clock, sizeof(look.clock), "%02d:%02d", t.tm_hour % 100, t.tm_min % 100);
+    }
+
+    getButtonLabels(open, back);
+    const char *settingsKey = gfxSelectName();
+    if (!entry)
+        snprintf(look.keys, sizeof(look.keys), "%s Back  %s Settings", back, settingsKey);
+    else
+        snprintf(look.keys, sizeof(look.keys), "%s %s  %s Back  %s%s Settings", open, entry->IsDirectory ? "Open" : "Play", back,
+                 !entry->IsDirectory && !music && isArtWorkEnabled() ? "START Info  " : "",
+                 settingsKey);
+
+    if (connectedGamePadShortName[0] && connectedGamePadShortName[1])
+        snprintf(pads, sizeof(pads), "%s/%s", connectedGamePadShortName[0], connectedGamePadShortName[1]);
+    else
+        snprintf(pads, sizeof(pads), "%s", pad0 ? pad0 : pad1 ? pad1 : "No USB GamePad");
+    if (EXT_AUDIO_DACERROR())
+        snprintf(look.status, sizeof(look.status), "Dac Initialization Failed");
+    else
+        snprintf(look.status, sizeof(look.status), "%s  %uMHz  %c%dK %s%s", pads, (unsigned)(clock_get_hz(clk_sys) / 1000000),
+                 Frens::isPsramEnabled() ? 'P' : 'F', (int)(maxRomSize / 1024), WIIPAD_IS_CONNECTED() ? "W" : "",
+                 EXT_AUDIO_IS_ENABLED ? (USE_PICO_EXTRAS_I2S ? "E" : "L") : "");
+    getVersionString(look.version, sizeof(look.version));
+
+    MenuBrowser::frame(romlister.GetEntries(), count, settings.firstVisibleRowINDEX, selected, look);
+}
+#endif
+
+// The browser's list is another one, or its page was turned
+static __force_inline void showRoms(Frens::RomLister &romlister)
+{
+#if FRENS_GFX_MENU
+    if (Frens::Video::fbActive())
+        return; // browserFrame() sees it
+#endif
+    displayRoms(romlister, settings.firstVisibleRowINDEX);
+}
+
+// Back in the browser from another screen
+static __force_inline void backToRoms(Frens::RomLister &romlister)
+{
+#if FRENS_GFX_MENU
+    if (Frens::Video::fbActive())
+    {
+        MenuBrowser::redraw();
+        s_gfxShown = true;
+        s_gfxClear = false;
+        return;
+    }
+#endif
+    displayRoms(romlister, settings.firstVisibleRowINDEX);
 }
 
 #if FRENS_ATTRACT_APP
@@ -6745,6 +7473,10 @@ void menu(const char *title, char *errorMessage, bool isFatal, bool showSplash, 
     menutitle = (char *)title;
     int totalFrames = -1;
     menuApplyOverscan(settings.flags.menuOverscan);
+#if FRENS_GFX_MENU
+    s_overGame = false;
+    gfxLayout(settings.lcd.menuTheme);
+#endif
     clampBrowserSelection();
     globalErrorMessage = errorMessage;
 
@@ -6795,7 +7527,14 @@ void menu(const char *title, char *errorMessage, bool isFatal, bool showSplash, 
         recentLaunchPath[0] = 0;
     }
     romlister.list(settings.currentDir);
-    displayRoms(romlister, settings.firstVisibleRowINDEX);
+#if FRENS_GFX_MENU
+    if (Frens::Video::fbActive())
+    {
+        f_getcwd(settings.currentDir, FF_MAX_LFN); // the root, when the folder is gone
+        MenuBrowser::open(FrensSettings::getEmulatorTypeString(), crcOffset, isArtWorkEnabled());
+    }
+#endif
+    backToRoms(romlister);
     bool startGame = false;
     bool startRecent = false;
     int oldIndex = -1;
@@ -6904,6 +7643,14 @@ void menu(const char *title, char *errorMessage, bool isFatal, bool showSplash, 
         }
 #endif
         errorInSavingRom = false;
+#if FRENS_GFX_MENU
+        if (Frens::Video::fbActive())
+        {
+            if (!startGame) // chosen on the info screen, which stays until the game loads
+                browserFrame(romlister);
+        }
+        else
+#endif
         DrawScreen(settings.selectedRow);
         RomSelect_PadState(&PAD1_Latch);
         if (resetScreenSaver)
@@ -6968,20 +7715,20 @@ void menu(const char *title, char *errorMessage, bool isFatal, bool showSplash, 
                     }
                     else
                     {
-                        settings.firstVisibleRowINDEX = romlister.Count() - PAGESIZE;
-                        settings.selectedRow = ENDROW;
+                        settings.firstVisibleRowINDEX = romlister.Count() - LISTPAGE;
+                        settings.selectedRow = LISTEND;
                         if (settings.firstVisibleRowINDEX < 0)
                         {
                             settings.firstVisibleRowINDEX = 0;
                             settings.selectedRow = romlister.Count() + STARTROW - 1;
                         }
                     }
-                    displayRoms(romlister, settings.firstVisibleRowINDEX);
+                    showRoms(romlister);
                 }
             }
             else if ((PAD1_Latch & DOWN) == DOWN && selectedRomOrFolder)
             {
-                if (settings.selectedRow < ENDROW && (index) < romlister.Count() - 1)
+                if (settings.selectedRow < LISTEND && (index) < romlister.Count() - 1)
                 {
                     settings.selectedRow++;
                 }
@@ -6990,45 +7737,45 @@ void menu(const char *title, char *errorMessage, bool isFatal, bool showSplash, 
                     if (index < romlister.Count() - 1)
                     {
                         settings.firstVisibleRowINDEX++;
-                        displayRoms(romlister, settings.firstVisibleRowINDEX);
+                        showRoms(romlister);
                     }
                     else
                     {
 
                         settings.firstVisibleRowINDEX = 0;
                         settings.selectedRow = STARTROW;
-                        displayRoms(romlister, settings.firstVisibleRowINDEX);
+                        showRoms(romlister);
                     }
                 }
             }
             else if ((PAD1_Latch & LEFT) == LEFT && selectedRomOrFolder)
             {
-                settings.firstVisibleRowINDEX -= PAGESIZE;
+                settings.firstVisibleRowINDEX -= LISTPAGE;
                 settings.selectedRow = STARTROW;
                 if (settings.firstVisibleRowINDEX < 0)
                 {
-                    settings.firstVisibleRowINDEX = romlister.Count() - PAGESIZE;
-                    settings.selectedRow = ENDROW;
+                    settings.firstVisibleRowINDEX = romlister.Count() - LISTPAGE;
+                    settings.selectedRow = LISTEND;
                     if (settings.firstVisibleRowINDEX < 0)
                     {
                         settings.firstVisibleRowINDEX = 0;
                         settings.selectedRow = romlister.Count() + STARTROW - 1;
                     }
                 }
-                displayRoms(romlister, settings.firstVisibleRowINDEX);
+                showRoms(romlister);
             }
             else if ((PAD1_Latch & RIGHT) == RIGHT && selectedRomOrFolder)
             {
-                if (settings.firstVisibleRowINDEX + PAGESIZE < romlister.Count())
+                if (settings.firstVisibleRowINDEX + LISTPAGE < romlister.Count())
                 {
-                    settings.firstVisibleRowINDEX += PAGESIZE;
+                    settings.firstVisibleRowINDEX += LISTPAGE;
                 }
                 else
                 {
                     settings.firstVisibleRowINDEX = 0;
                 }
                 settings.selectedRow = STARTROW;
-                displayRoms(romlister, settings.firstVisibleRowINDEX);
+                showRoms(romlister);
             }
             else if ((PAD1_Latch & B) == B)
             {
@@ -7068,7 +7815,7 @@ void menu(const char *title, char *errorMessage, bool isFatal, bool showSplash, 
                         if (foundIndex >= 0)
                         {
                             settings.firstVisibleRowINDEX =
-                                (foundIndex / PAGESIZE) * PAGESIZE;
+                                (foundIndex / LISTPAGE) * LISTPAGE;
                             settings.selectedRow =
                                 STARTROW + (foundIndex - settings.firstVisibleRowINDEX);
                         }
@@ -7077,7 +7824,7 @@ void menu(const char *title, char *errorMessage, bool isFatal, bool showSplash, 
                             settings.firstVisibleRowINDEX = 0;
                             settings.selectedRow = STARTROW;
                         }
-                        displayRoms(romlister, settings.firstVisibleRowINDEX);
+                        showRoms(romlister);
                         fr = f_getcwd(settings.currentDir, FF_MAX_LFN); // f_getcwd(settings.currentDir, FF_MAX_LFN);
                         if (fr == FR_OK)
                         {
@@ -7102,6 +7849,9 @@ void menu(const char *title, char *errorMessage, bool isFatal, bool showSplash, 
                 {
                     // reload rom list to apply possible changes
                     romlister.list(settings.currentDir);
+#if FRENS_GFX_MENU
+                    MenuBrowser::forget();
+#endif
                 }
                 if (settingsResult == 2)
                 {
@@ -7114,8 +7864,11 @@ void menu(const char *title, char *errorMessage, bool isFatal, bool showSplash, 
                     startRecent = true;
                     break;
                 }
+#if FRENS_GFX_MENU
+                gfxLayout(settings.lcd.menuTheme);
+#endif
                 clampBrowserSelection(); // the overscan setting may have changed the page size
-                displayRoms(romlister, settings.firstVisibleRowINDEX);
+                backToRoms(romlister);
                 totalFrames = -1; // re-seed: frames spent in the settings menu are not idle time
                 continue;         // skip other processing this frame
             }
@@ -7129,7 +7882,7 @@ void menu(const char *title, char *errorMessage, bool isFatal, bool showSplash, 
                     startRecent = true;
                     break; // launch it below, outside the browser loop
                 }
-                displayRoms(romlister, settings.firstVisibleRowINDEX);
+                backToRoms(romlister);
                 totalFrames = -1; // re-seed: frames spent in the list are not idle time
                 continue;         // skip other processing this frame
             }
@@ -7137,6 +7890,22 @@ void menu(const char *title, char *errorMessage, bool isFatal, bool showSplash, 
             {
                 // show screen with ArtWork
 
+#if FRENS_GFX_MENU
+                if (Frens::Video::fbActive())
+                {
+                    if (selectedRomOrFolder && !entries[index].IsDirectory && isArtWorkEnabled())
+                    {
+                        const int action = showInfo();
+                        startGame = action == 1;
+                        if (action == 2)
+                            screenSaver();
+                        if (!startGame)
+                            backToRoms(romlister);
+                        totalFrames = -1; // re-seed: frames spent there are not idle time
+                    }
+                }
+                else
+#endif
                 if (!entries[index].IsDirectory && selectedRomOrFolder && isArtWorkEnabled())
                 {
                     // if (strcmp(emulator, "MD") == 0)
@@ -7165,7 +7934,7 @@ void menu(const char *title, char *errorMessage, bool isFatal, bool showSplash, 
                         break;
                     }
                     romlister.list(curdir);
-                    displayRoms(romlister, settings.firstVisibleRowINDEX);
+                    backToRoms(romlister);
                 }
             }
             else if ((startGame || (PAD1_Latch & A) == A) && selectedRomOrFolder && !isWav)
@@ -7176,7 +7945,7 @@ void menu(const char *title, char *errorMessage, bool isFatal, bool showSplash, 
                     romlister.list(selectedRomOrFolder);
                     settings.firstVisibleRowINDEX = 0;
                     settings.selectedRow = STARTROW;
-                    displayRoms(romlister, settings.firstVisibleRowINDEX);
+                    showRoms(romlister);
                     // get full path name of folder
                     fr = f_getcwd(settings.currentDir, FF_MAX_LFN); //  f_getcwd(settings.currentDir, FF_MAX_LFN);
                     if (fr != FR_OK)
@@ -7199,6 +7968,10 @@ void menu(const char *title, char *errorMessage, bool isFatal, bool showSplash, 
                     {
                         break; // from while(1) loop, so we can reboot or return to main.cpp
                     }
+#if FRENS_GFX_MENU
+                    startGame = false;
+                    backToRoms(romlister);
+#endif
                 }
             }
             else if (((PAD1_Latch & A) == A || (PAD1_Latch & START) == START) && selectedRomOrFolder && isWav)
@@ -7270,7 +8043,7 @@ void menu(const char *title, char *errorMessage, bool isFatal, bool showSplash, 
             {
                 screenSaver();
                 romlister.list(".");
-                displayRoms(romlister, settings.firstVisibleRowINDEX);
+                backToRoms(romlister);
             }
         }
     } // while 1
@@ -7295,6 +8068,9 @@ void menu(const char *title, char *errorMessage, bool isFatal, bool showSplash, 
         }
     }
 
+#if FRENS_GFX_MENU
+    MenuBrowser::close();
+#endif
     ClearScreen(CBLACK); // Removes artifacts from previous screen
                          // Wait until user has released all buttons
     waitForNoButtonPress();

@@ -1,6 +1,22 @@
 # pico-shared
 Shared repository used by RP2040/RP2350 gameconsole emulators
 
+## Graphical menu
+
+On the RP2350 an application can replace the text menu by a graphical one:
+
+1. `set(FRENS_GFX_MENU 1)` in its CMakeLists.txt, before `add_subdirectory(pico_shared)`. It has no effect on the RP2040.
+2. Define `void splashPage(MenuGfx::Splash &page)`, which fills in the picture, title and credits of the splash
+   screen. `splash()` remains in use for the text menu. Add the file for RP2350 builds only, so that RP2040 builds do not change.
+3. Convert the picture with `tools/mkpicture8.py`.
+
+`splash_gfx.cpp` of pico-infonesPlus is the example. `menu_gfx.cpp` draws the screens, `menu_browser.cpp` finds the
+metadata of the selected file, and `menu.cpp` handles the buttons and the settings as for the text menu. The
+graphical menu needs a framebuffer; a build without one uses the text menu.
+
+`tools/menusim/build.sh <folder> [splash_gfx.cpp]` builds two programs for a PC: `menusim` draws all screens as
+pictures, and `browsertest` tests the rom browser on a folder of games with a metadata pack.
+
 ## Display layer
 
 The video back-end is chosen at compile time, one per binary:

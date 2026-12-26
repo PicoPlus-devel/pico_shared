@@ -297,6 +297,10 @@ namespace Frens
     // boot2. They disable interrupts around the operation themselves.
     void flashEraseSafe(uint32_t flashOffset, size_t count);
     void flashProgramSafe(uint32_t flashOffset, const uint8_t *data, size_t count);
+#if FRENS_GFX_MENU
+    // How long the video has been running. A monitor shows nothing for the first seconds.
+    uint64_t videoRunningUs();
+#endif
     // A progress screen for a write into flash before the game starts: the rom
     // in flashrom(), an arcade port's ROM set in its flash cache. HSTX and the
     // RP2040 LCD only: their scan-out (HSTX) or line engine (LCD) runs from

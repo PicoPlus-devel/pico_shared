@@ -42,7 +42,9 @@ struct settings
                                  // the screen, so the picture cannot tear but they run slower;
                                  // 0 = the screen is refreshed continuously (SNES: 60 fps instead
                                  // of 40 with frame skip off, no tearing seen on the Touch Deck)
-        uint8_t reserved : 5;    // spare bits; reset to 0
+        uint8_t reserved : 3;    // spare bits; reset to 0
+        uint8_t menuTheme : 2;   // not of the LCD: the colors of the graphical menu (menu_gfx.h),
+                                 // 0 = dark. The other builds keep it as the file has it.
     } lcd;
     // 32-bit bitfield container: keeps the bits packed into a single storage
     // unit so adding new flags doesn't change layout per-bit. 16 bits used,
