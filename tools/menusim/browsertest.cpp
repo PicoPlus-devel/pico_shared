@@ -1,9 +1,10 @@
 // browsertest: runs the rom browser (menu_browser.cpp) on a PC with a real rom folder and a real
 // metadata pack, and checks what it reads, writes and draws.
 //
-//   browsertest <card> <rom folder> <out folder> <game> [<a folder without files>]
+//   browsertest <card> <rom folder> <out folder> <game> [<system> <CRC offset>]
 //
-// card holds Metadata/NES/... and must be a copy: the CRC file is written there.
+// card holds Metadata/<system>/... and must be a copy: the CRC file is written there. System and
+// CRC offset are NES and 16 when left out.
 #include "menu_browser.h"
 #include <algorithm>
 #include <dirent.h>
@@ -116,11 +117,14 @@ static void go(int to)
     first = std::max(first, to - browserRows() + 1);
 }
 
+static const char *pack = "NES"; // the folder in Metadata
+static int crcOffset = 16;        // bytes the CRC leaves out at the start of a rom
+
 // The picture of the pack is on the screen, pixel for pixel. info: at its place on the info screen
 static bool artShown(uint32_t crc, bool info)
 {
     char name[80];
-    snprintf(name, sizeof(name), "/Metadata/NES/Images/160/%X/%08X" FRENS_ASSET_EXT, crc >> 28, crc);
+    snprintf(name, sizeof(name), "/Metadata/%s/Images/160/%X/%08X" FRENS_ASSET_EXT, pack, crc >> 28, crc);
     FILE *f = fopen((host.card + name).c_str(), "rb");
     if (!f)
         return false;
@@ -147,7 +151,7 @@ static uint32_t crcOfFile(const std::string &path)
     FILE *f = fopen(path.c_str(), "rb");
     const size_t n = fread(v.data(), 1, v.size(), f);
     fclose(f);
-    return update_crc32(0, v.data() + 16, (UINT)(n - 16));
+    return update_crc32(0, v.data() + crcOffset, (UINT)(n - crcOffset));
 }
 
 int main(int argc, char **argv)
@@ -157,7 +161,12 @@ int main(int argc, char **argv)
     host.card = argv[1];
     outDir = argv[3];
     entries = list(argv[2]);
-    const std::string cache = host.card + "/Metadata/NES/romcrc.dat";
+    if (argc > 6)
+    {
+        pack = argv[5];
+        crcOffset = atoi(argv[6]);
+    }
+    const std::string cache = host.card + "/Metadata/" + pack + "/romcrc.dat";
     remove(cache.c_str());
     int game = -1;
     for (size_t i = 0; i < entries.size() && game < 0; i++)
@@ -174,7 +183,7 @@ int main(int argc, char **argv)
     strcpy(look.status, "No USB GamePad  252MHz  F15872K WL");
     strcpy(look.version, "26/12 14:33");
     begin(fbLine, 0, 0, 0);
-    MenuBrowser::open("NES", 16, true);
+    MenuBrowser::open(pack, crcOffset, true);
 
     // Every pixel is drawn, whatever was there: twice, over two different screens
     go(game);
@@ -387,7 +396,7 @@ int main(int argc, char **argv)
     printf("      memory while open: %zu bytes\n", heapMost);
 
     // Without a metadata pack nothing is read
-    MenuBrowser::open("NES", 16, false);
+    MenuBrowser::open(pack, crcOffset, false);
     host.reads = host.writes = 0;
     go(game);
     frames(200);
@@ -396,7 +405,7 @@ int main(int argc, char **argv)
     MenuBrowser::close();
     // Closed in the middle of a rom
     remove(cache.c_str());
-    MenuBrowser::open("NES", 16, true);
+    MenuBrowser::open(pack, crcOffset, true);
     frames(21);
     MenuBrowser::close();
     check(host.openFiles == 0 && heapNow == 0, "closing halfway a rom");

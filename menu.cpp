@@ -4747,6 +4747,8 @@ static MenuGfx::Setting gfxSetting(int option, const char *label, const char *va
         return {S::CHOICE, "Theme", MenuGfx::themes[working.lcd.menuTheme % MenuGfx::THEMES].name, 0};
     if (option == MOPT_NES_PALETTE) // below their heading these can be shorter
         label = "Palette";
+    if (option == MOPT_BORDER_MODE)
+        label = "Border";
     if (option == MOPT_AUTO_INSERT_FDS_DISK_A)
         label = "Insert disk 1 at start";
     if (option == MOPT_AUTO_SWAP_FDS_DISK)

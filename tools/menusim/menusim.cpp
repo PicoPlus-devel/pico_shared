@@ -1,7 +1,7 @@
 // menusim: draws the graphical menu's screens (menu_gfx.cpp) on a PC, with a real rom folder and
 // a real metadata pack, and writes them as PPM pictures.
 //
-//   menusim <card> <system> <rom folder> <crc offset> <game picture.ppm> <out folder> [game]
+//   menusim <card> <system> <rom folder> <crc offset> <game picture.ppm> <out folder> [game [version]]
 //
 // card holds Metadata/<system>/..., as the SD card does. The game picture (256x240) is what the
 // settings are drawn over. game: (part of) the name of the rom that is selected.
@@ -208,14 +208,14 @@ int main(int argc, char **argv)
         game.artHeight = art[2] | art[3] << 8;
     }
 
-    const std::string path = "/roms/NES/" + folder.substr(folder.rfind('/') + 1);
+    const std::string path = "/roms/" + std::string(argv[2]) + "/" + folder.substr(folder.rfind('/') + 1);
     Browser b = {};
     b.path = path.c_str();
     b.clock = "12:41";
     b.display = "HDMI";
     b.keys = "A Play  B Back  START Info  SELECT Settings";
     b.status = "No USB GamePad   252 MHz   F15872K";
-    b.version = "v0.58";
+    b.version = (argc > 8 ? argv[8] : "v1.0");
     b.count = (int)entries.size();
     b.selected = selected;
     b.row = listRow;
@@ -352,7 +352,7 @@ int main(int argc, char **argv)
 #ifdef SPLASH
     Splash page = {};
     splashPage(page);
-    page.version = "v0.58";
+    page.version = (argc > 8 ? argv[8] : "v1.0");
     drawSplash(page);
     save("splash");
 #endif
