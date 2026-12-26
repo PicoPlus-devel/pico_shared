@@ -54,9 +54,11 @@ add_subdirectory(drivers/pico_hdmi)
 # The graphical menu (menu_gfx.h, menu_browser.h): an application asks for it with
 # set(FRENS_GFX_MENU 1) before it adds this directory. RP2350 only, and only while the application
 # has initAll() use a framebuffer; everything else keeps the text menu.
+# Two switches come with it, which take more SRAM off a running game than the menu adds: the WAV
+# player's state is allocated only while a WAV plays, and the VU meter keeps a sum, not a frame's samples.
 if (FRENS_GFX_MENU AND PICO_PLATFORM MATCHES "rp2350")
     target_sources(pico_shared INTERFACE menu_gfx.cpp menu_browser.cpp)
-    target_compile_definitions(pico_shared INTERFACE FRENS_GFX_MENU=1)
+    target_compile_definitions(pico_shared INTERFACE FRENS_GFX_MENU=1 FRENS_WAV_IN_PSRAM=1 VU_METER_STREAMING=1)
 endif()
 
 target_include_directories(pico_shared INTERFACE

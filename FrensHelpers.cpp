@@ -2254,6 +2254,34 @@ const char *storage_get_flash_manufacturer_name(uint8_t manufacturerId)
             fb[i] = colour;
     }
 
+#if FRENS_GFX_MENU
+    // The line the drawing needs is taken for one drawing at a time, and not from f_malloc(),
+    // which panics: a game may have filled PSRAM by now. The screen then stays as it is.
+    static void flashProgressDraw(const MenuGfx::Progress &p, bool all)
+    {
+        const size_t size = MenuGfx::WIDTH * sizeof(frens_pixel_t);
+        const bool menuOpen = MenuGfx::isOpen();
+        frens_pixel_t *line = nullptr;
+        if (!menuOpen)
+        {
+#if PSRAM_CS_PIN
+            line = (frens_pixel_t *)(isPsramEnabled() ? PicoPlusPsram::getInstance().Malloc(size) : malloc(size));
+#else
+            line = (frens_pixel_t *)malloc(size);
+#endif
+            if (!line)
+                return;
+        }
+        MenuGfx::begin([](int y) { return Video::fbLine(y); }, settings.lcd.menuTheme, 0, 0, line);
+        MenuGfx::drawProgress(p, all);
+        if (!menuOpen)
+        {
+            MenuGfx::end();
+            f_free(line);
+        }
+    }
+#endif
+
     void flashProgressBegin(const char *title, const char *name)
     {
         // Inside initAll() the video normally starts after the flash write;
@@ -2271,8 +2299,7 @@ const char *storage_get_flash_manufacturer_name(uint8_t manufacturerId)
         }
         flashProgressShown = true;
 #if FRENS_GFX_MENU
-        MenuGfx::begin([](int y) { return Video::fbLine(y); }, settings.lcd.menuTheme, 0, 0);
-        MenuGfx::drawProgress({title, name, 0, 0, false}, true);
+        flashProgressDraw({title, name, 0, 0, false}, true);
 #else
         flashProgressFill(FP_COL_BG);
         progress_bar_draw_text(96, title, FP_COL_TEXT, FP_COL_BG);
@@ -2287,7 +2314,7 @@ const char *storage_get_flash_manufacturer_name(uint8_t manufacturerId)
         if (!flashProgressShown)
             return;
 #if FRENS_GFX_MENU
-        MenuGfx::drawProgress({nullptr, nullptr, done, total, false}, false);
+        flashProgressDraw({nullptr, nullptr, done, total, false}, false);
 #else
         char st[40];
         snprintf(st, sizeof(st), "Writing %lu/%lu KB", (unsigned long)(done / 1024),
@@ -2306,7 +2333,7 @@ const char *storage_get_flash_manufacturer_name(uint8_t manufacturerId)
             // An arcade cache counts the bytes it programs against the size of
             // the slot it erased, which ends a little short of 100%.
 #if FRENS_GFX_MENU
-            MenuGfx::drawProgress({nullptr, nullptr, 0, 0, true}, false);
+            flashProgressDraw({nullptr, nullptr, 0, 0, true}, false);
 #else
             progress_bar_draw_status("Done", FP_COL_TEXT, FP_COL_BG);
             progress_bar_draw(1, 1, FP_COL_FILL, FP_COL_BG, FP_COL_TEXT);

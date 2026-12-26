@@ -314,24 +314,33 @@ static WORD *WorkLineRom = nullptr;
 #if PICO_RP2350
 // Track current WAV playback path and state while in the menu
 #if FRENS_WAV_IN_PSRAM
-// Kept in PSRAM with the rest of the WAV player state (see wavplayer.cpp).
-static char *lastWavPathPsram = nullptr;
-static char *last_wav_path()
+// Allocated while a WAV plays, as the WAV player's own state is (see wavplayer.cpp).
+static char *lastWavPath = nullptr;
+static void setLastWavPath(const char *path)
 {
-    if (!lastWavPathPsram)
+    Frens::f_free(lastWavPath);
+    lastWavPath = nullptr;
+    if (path)
     {
-        lastWavPathPsram = (char *)Frens::f_malloc(FF_MAX_LFN);
-        if (!lastWavPathPsram)
-        {
-            panic("Cannot allocate the WAV path buffer\n");
-        }
-        lastWavPathPsram[0] = '\0';
+        const size_t size = strlen(path) + 1;
+        lastWavPath = (char *)Frens::f_malloc(size); // panics if there is no room
+        memcpy(lastWavPath, path, size);
     }
-    return lastWavPathPsram;
 }
-#define lastWavPath (last_wav_path())
+static bool isLastWavPath(const char *path) { return lastWavPath && strcmp(path, lastWavPath) == 0; }
 #else
 static char lastWavPath[FF_MAX_LFN] = {0};
+static inline void setLastWavPath(const char *path)
+{
+    if (path)
+    {
+        strncpy(lastWavPath, path, FF_MAX_LFN - 1);
+        lastWavPath[FF_MAX_LFN - 1] = '\0';
+    }
+    else
+        lastWavPath[0] = '\0';
+}
+static inline bool isLastWavPath(const char *path) { return strcmp(path, lastWavPath) == 0; }
 #endif
 #endif
 
@@ -3940,6 +3949,9 @@ bool showSaveStateMenu(int (*savestatefunc)(const char *path), int (*loadstatefu
     //Frens::waitForVSync();
     printf("Exiting save state menu.\n");
     Frens::f_free(screenBuffer);
+#if FRENS_GFX_MENU
+    MenuGfx::end();
+#endif
     return saveStateLoadedOK;
 }
 
@@ -4741,6 +4753,9 @@ static void menuScreenEnd(int margintop, int marginbottom, bool restoreMode)
 {
     Frens::f_free((void *)screenBuffer);
     screenBuffer = nullptr;
+#if FRENS_GFX_MENU
+    MenuGfx::end();
+#endif
     if (restoreMode)
         scaleMode8_7_ = Frens::applyScreenMode(settings.screenMode);
     Frens::Video::marginsRestore(margintop, marginbottom);
@@ -4848,6 +4863,9 @@ bool menuCassettePrompt(int wantRecord)
     waitForNoButtonPress();
     Frens::f_free((void *)screenBuffer);
     screenBuffer = nullptr;
+#if FRENS_GFX_MENU
+    MenuGfx::end();
+#endif
     scaleMode8_7_ = Frens::applyScreenMode(settings.screenMode);
     Frens::Video::marginsRestore(margintop, marginbottom);
     return ok;
@@ -6851,6 +6869,9 @@ int showSettingsMenu(bool calledFromGame)
         waitForNoButtonPress();
         Frens::f_free((void *)screenBuffer);
         screenBuffer = nullptr;
+#if FRENS_GFX_MENU
+        MenuGfx::end();
+#endif
 
       
         scaleMode8_7_ = Frens::applyScreenMode(settings.screenMode);
@@ -8152,7 +8173,7 @@ void menu(const char *title, char *errorMessage, bool isFatal, bool showSplash, 
 #if PICO_RP2350
                     // Stop any playing WAV file
                     wavplayer::reset();
-                    lastWavPath[0] = '\0';
+                    setLastWavPath(nullptr);
 #endif
                     showLoadingScreen();
                     fr = f_getcwd(curdir, sizeof(curdir)); // f_getcwd(curdir, sizeof(curdir));
@@ -8176,11 +8197,11 @@ void menu(const char *title, char *errorMessage, bool isFatal, bool showSplash, 
                 snprintf(fullWavPath, sizeof(fullWavPath), "%s/%s", curdir, selectedRomOrFolder);
 
                 // If same track is already playing, stop it; else start new track
-                if (wavplayer::isPlaying() && strcmp(fullWavPath, lastWavPath) == 0)
+                if (wavplayer::isPlaying() && isLastWavPath(fullWavPath))
                 {
                     printf("Stopping WAV playback: %s\n", fullWavPath);
                     wavplayer::reset();
-                    lastWavPath[0] = '\0';
+                    setLastWavPath(nullptr);
                 }
                 else
                 {
@@ -8190,8 +8211,7 @@ void menu(const char *title, char *errorMessage, bool isFatal, bool showSplash, 
                     {
                         Frens::setVolume(settings.volumeLevel);
                         wavplayer::resume();
-                        strncpy(lastWavPath, fullWavPath, FF_MAX_LFN - 1);
-                        lastWavPath[FF_MAX_LFN - 1] = '\0';
+                        setLastWavPath(fullWavPath);
                     }
                     else
                     {
@@ -8268,6 +8288,14 @@ void menu(const char *title, char *errorMessage, bool isFatal, bool showSplash, 
                          // Wait until user has released all buttons
     waitForNoButtonPress();
     Frens::f_free(screenBuffer);
+#if FRENS_GFX_MENU
+    MenuGfx::end();
+#endif
+#if PICO_RP2350 && FRENS_WAV_IN_PSRAM
+    // a WAV may still play when the game comes from the recently played list
+    wavplayer::reset();
+    setLastWavPath(nullptr);
+#endif
     Frens::f_free(recentLaunchPath);
     recentLaunchPath = nullptr;
     // Frens::f_free(buffer);

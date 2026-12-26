@@ -69,7 +69,12 @@ namespace MenuGfx
     typedef frens_pixel_t *(*LineFn)(int y);
     // line() gives the address of framebuffer row y. marginX, marginY: pixels to leave blank at
     // the edges (the Overscan in menu setting).
-    void begin(LineFn line, int theme, int marginX, int marginY);
+    // The first begin() takes the memory for the line that is being drawn, WIDTH pixels, from
+    // Frens::f_malloc(), or uses `mem` when the caller has it; end() gives it back, so a running
+    // game does not pay for it. Between end() and the next begin() nothing can be drawn.
+    void begin(LineFn line, int theme, int marginX, int marginY, frens_pixel_t *mem = nullptr);
+    void end();
+    bool isOpen(); // between begin() and end()
     frens_pixel_t *lineAt(int y);
 
     // The part of the picture that is darkened for GLASS from now on. What was darkened before

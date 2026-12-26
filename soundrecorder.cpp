@@ -41,8 +41,6 @@ namespace SoundRecorder
     static bool recording = false;
     int16_t *pcmBuffer = nullptr;
     static size_t recordedBytes = 0;
-    static FIL fil;
-    static FRESULT fr;
 
     /**
      * @brief Write a 44-byte WAV header for PCM data.
@@ -94,16 +92,19 @@ namespace SoundRecorder
      * - Opens/creates file, writes header and PCM, closes file.
      * - Logs errors on partial or failed writes.
      * - Leaves buffer allocation/frees to the caller (recordFrame handles free on full).
+     * - The file handle (0.6 KB) is allocated for the write only: too large for the stack, and a
+     *   static one would take SRAM from every game that never records.
      */
     static void flush_to_file() {
         if (!pcmBuffer || recordedBytes == 0) return;
 
-        fr = f_open(&fil, SOUNDRECORDERFILE, FA_WRITE | FA_CREATE_ALWAYS);
+        FIL *fil = (FIL *)Frens::f_malloc(sizeof(FIL));
+        FRESULT fr = f_open(fil, SOUNDRECORDERFILE, FA_WRITE | FA_CREATE_ALWAYS);
         if (fr == FR_OK) {
             UINT bw = 0;
-            write_wav_header(&fil, (uint32_t)recordedBytes, 2, SAMPLE_RATE, 16);
-            fr = f_write(&fil, pcmBuffer, (UINT)recordedBytes, &bw);
-            f_close(&fil);
+            write_wav_header(fil, (uint32_t)recordedBytes, 2, SAMPLE_RATE, 16);
+            fr = f_write(fil, pcmBuffer, (UINT)recordedBytes, &bw);
+            f_close(fil);
             if (fr != FR_OK || bw < (UINT)recordedBytes) {
                 printf("Error writing sound recorder file: %d\n", fr);
             } else {
@@ -112,6 +113,7 @@ namespace SoundRecorder
         } else {
             printf("Error opening sound recorder file: %d\n", fr);
         }
+        Frens::f_free(fil);
     }
 
     /**

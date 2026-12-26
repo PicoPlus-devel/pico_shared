@@ -14,6 +14,10 @@ On the RP2350 an application can replace the text menu by a graphical one:
 metadata of the selected file, and `menu.cpp` handles the buttons and the settings as for the text menu. The
 graphical menu needs a framebuffer; a build without one uses the text menu.
 
+The drawing code takes its memory from `Frens::f_malloc()` when a menu opens and gives it back when it closes. The
+option also switches on `FRENS_WAV_IN_PSRAM` and `VU_METER_STREAMING`, which take permanent buffers of the WAV player
+and the VU meter out of SRAM, so that a running game has no less SRAM than with the text menu.
+
 `tools/menusim/build.sh <folder> [splash_gfx.cpp]` builds two programs for a PC: `menusim` draws all screens as
 pictures, and `browsertest` tests the rom browser on a folder of games with a metadata pack.
 

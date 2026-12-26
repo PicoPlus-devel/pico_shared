@@ -19,6 +19,12 @@
 
 using namespace MenuGfx;
 
+namespace Frens // (declared in browser_host.h)
+{
+    void *f_malloc(size_t size) { return malloc(size); }
+    void f_free(void *p) { free(p); }
+}
+
 static frens_pixel_t fb[HEIGHT][WIDTH];
 static frens_pixel_t *fbLine(int y)
 {

@@ -9,7 +9,7 @@ OUT=${1:?folder to build in}
 SPLASH=()
 [ -n "$2" ] && SPLASH=(-DSPLASH "$(realpath "$2")")
 for f in 1 0; do
-    g++ -std=gnu++17 -funsigned-char -O1 -g -Wall -Wextra -fsanitize=address,undefined -DFRENS_GFX_MENU=1 -DHSTX=$f -I. "${SPLASH[@]}" \
+    g++ -std=gnu++17 -funsigned-char -O1 -g -Wall -Wextra -fsanitize=address,undefined -DMENU_GFX_HOST -DFRENS_GFX_MENU=1 -DHSTX=$f -I. -Itools/menusim "${SPLASH[@]}" \
         -o "$OUT/menusim$([ $f = 1 ] && echo 555 || echo 444)" tools/menusim/menusim.cpp menu_gfx.cpp FrensFonts.cpp &
     g++ -std=gnu++17 -funsigned-char -O1 -g -Wall -Wextra -fsanitize=address,undefined -DMENU_GFX_HOST -DFRENS_GFX_MENU=1 -DHSTX=$f -I. -Itools/menusim \
         -o "$OUT/browsertest$([ $f = 1 ] && echo 555 || echo 444)" tools/menusim/browsertest.cpp menu_browser.cpp menu_gfx.cpp FrensFonts.cpp &

@@ -3,6 +3,11 @@
 
 #if FRENS_GFX_MENU
 #include "FrensFonts.h"
+#ifdef MENU_GFX_HOST
+#include "browser_host.h"
+#else
+#include "FrensHelpers.h"
+#endif
 #include <stdio.h>
 #include <string.h>
 
@@ -32,9 +37,9 @@ namespace MenuGfx
     constexpr frens_pixel_t MENU = 0x0CCC;
 #endif
 
-    // The line being drawn. Static, not on the 3 KB stack, and there also when a Famicom Disk
-    // System game has left next to no heap.
-    static frens_pixel_t s_px[WIDTH];
+    // The line being drawn, from begin() to end(). Not on the 3 KB stack.
+    static frens_pixel_t *s_px;
+    static bool s_pxMine; // from f_malloc()
     static int s_y;
     static LineFn s_line;
     static const frens_pixel_t *s_ink = themes[0].ink;
@@ -413,8 +418,13 @@ namespace MenuGfx
 
     // ---- set-up -------------------------------------------------------------------------------
 
-    void begin(LineFn line, int theme, int marginX, int marginY)
+    void begin(LineFn line, int theme, int marginX, int marginY, frens_pixel_t *mem)
     {
+        if (!s_px)
+        {
+            s_pxMine = !mem;
+            s_px = mem ? mem : (frens_pixel_t *)Frens::f_malloc(WIDTH * sizeof(frens_pixel_t));
+        }
         if (theme < 0 || theme >= THEMES)
             theme = 0;
         s_line = line;
@@ -429,6 +439,15 @@ namespace MenuGfx
         s_glassInk[SOFT] = FRENS_RGB(144, 144, 144);
         s_glassInk[LINE] = FRENS_RGB(80, 80, 80);
     }
+
+    void end()
+    {
+        if (s_px && s_pxMine)
+            Frens::f_free(s_px);
+        s_px = nullptr;
+    }
+
+    bool isOpen() { return s_px != nullptr; }
 
     frens_pixel_t *lineAt(int y) { return s_line(y); }
 

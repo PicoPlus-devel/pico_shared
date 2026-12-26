@@ -399,10 +399,13 @@ int main(int argc, char **argv)
     check(host.openFiles == 0, "an empty folder");
     entries.swap(none);
     MenuBrowser::close();
+    check(heapNow == WIDTH * sizeof(frens_pixel_t), "the browser gives its memory back, the line that is drawn stays");
+    MenuGfx::end();
     check(heapNow == 0, "all memory is given back");
     printf("      memory while open: %zu bytes\n", heapMost);
 
     // Without a metadata pack nothing is read
+    MenuGfx::begin(fbLine, 0, 0, 0);
     MenuBrowser::open(pack, crcOffset, false);
     host.reads = host.writes = 0;
     go(game);
@@ -415,6 +418,7 @@ int main(int argc, char **argv)
     MenuBrowser::open(pack, crcOffset, true);
     frames(21);
     MenuBrowser::close();
+    MenuGfx::end();
     check(host.openFiles == 0 && heapNow == 0, "closing halfway a rom");
     printf("%d failures\n", failures);
     return failures != 0;

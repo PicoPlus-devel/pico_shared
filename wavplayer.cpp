@@ -99,8 +99,9 @@ namespace wavplayer
 
 #if FRENS_WAV_IN_PSRAM
     // The player state (~650 B, mostly the FatFs file handle) is only used by
-    // the menu, so an emulator that is short on SRAM can opt in to keeping it
-    // in PSRAM. Created on first use, after initAll() has brought PSRAM up.
+    // the menu, so an emulator that is short on SRAM can opt in to allocating it
+    // with Frens::f_malloc(): in PSRAM, or in the SRAM heap on a board without.
+    // It is there from use_file() to reset() only; without it nothing plays.
     static WavState *g_wavPsram = nullptr;
     static WavState &wav_state()
     {
@@ -116,8 +117,10 @@ namespace wavplayer
         return *g_wavPsram;
     }
 #define g_wav (wav_state())
+#define WAV_IDLE (!g_wavPsram)
 #else
     static WavState g_wav{};
+#define WAV_IDLE false
 #endif
       // Read chunked frames from file (max 256 frames, up to 6 bytes/frame)
     #define WAVPLAYER_MAX_READ_BYTES (256 * 6)
@@ -240,7 +243,7 @@ namespace wavplayer
         if (vol < 0.0f) vol = 0.0f;
         if (vol > 1.0f) vol = 1.0f;
         g_wav.gain_q15 = (int16_t)(vol * 32767.0f + 0.5f);
-        printf("WAV player volume set to %.3f (Q15=%d)\n", vol, g_wav.gain_q15);
+        printf("WAV player volume set to Q15=%d\n", g_wav.gain_q15);
     }
 
     /**
@@ -447,7 +450,8 @@ namespace wavplayer
         // Seek to beginning to allow lseek to data later
         f_lseek(&g_wav.fil, 0);
         apply_offset();
-        printf("WAV format %u, %u ch, %u bits, %u Hz, %u bytes, duration %f sec\n", audio_format, channels, bits_per, sample_rate, data_size, g_wav.duration_sec);
+        // No %f here: it would add the double precision routines, 0.9 KB that the SDK keeps in SRAM.
+        printf("WAV format %u, %u ch, %u bits, %u Hz, %u bytes, duration %u ms\n", audio_format, channels, bits_per, sample_rate, data_size, (unsigned)(g_wav.duration_sec * 1000.0f));
         printf("WAV player, playing from file: %s\n", path);
 #if EXT_AUDIO_IS_ENABLED
         if (settings.flags.useExtAudio)
@@ -489,7 +493,7 @@ namespace wavplayer
      */
     void pump(uint32_t frames_to_push)
     {
-        if (!g_wav.ready || !g_wav.isplaying)
+        if (WAV_IDLE || !g_wav.ready || !g_wav.isplaying)
             return;
         // if (!settings.flags.audioEnabled)
         //     return;
@@ -764,15 +768,15 @@ namespace wavplayer
     }
 
     /** @brief Current sample rate in Hz (0 if not initialized). */
-    uint32_t sample_rate() { return g_wav.sample_rate; }
+    uint32_t sample_rate() { return WAV_IDLE ? 0 : g_wav.sample_rate; }
     /** @brief Whether the player is configured and able to pump audio. */
-    bool ready() { return g_wav.ready; }
-    float total_seconds() { return g_wav.duration_sec; }
+    bool ready() { return !WAV_IDLE && g_wav.ready; }
+    float total_seconds() { return WAV_IDLE ? 0.0f : g_wav.duration_sec; }
 
     // Report current position within the track (0..duration), independent of loop offset.
     float current_position_seconds()
     {
-        if (!g_wav.ready || g_wav.sample_rate == 0)
+        if (WAV_IDLE || !g_wav.ready || g_wav.sample_rate == 0)
             return 0.0f;
 
         uint32_t pos_frames = 0;
@@ -798,7 +802,7 @@ namespace wavplayer
      */
     void reset()
     {
-        if (g_wav.fileIsOpen)
+        if (!WAV_IDLE && g_wav.fileIsOpen)
         {
             f_close(&g_wav.fil);
         }
@@ -807,21 +811,28 @@ namespace wavplayer
             Frens::f_free(buf);
             buf = nullptr;
         }
+#if FRENS_WAV_IN_PSRAM
+        Frens::f_free(g_wavPsram); // (a plain struct: nothing to destroy)
+        g_wavPsram = nullptr;
+#else
         g_wav = WavState{}; // zero/false all fields
+#endif
         printf("Wav player reset.\n");
     }
     void pause()
     {
-        g_wav.isplaying = false;
+        if (!WAV_IDLE)
+            g_wav.isplaying = false;
     }
     void resume()
     {
-        g_wav.isplaying = true;
+        if (!WAV_IDLE)
+            g_wav.isplaying = true;
     }
   
     bool isPlaying()
     {
-        return g_wav.isplaying;
+        return !WAV_IDLE && g_wav.isplaying;
     }
 } // namespace wavplayer
 
