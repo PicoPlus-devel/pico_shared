@@ -1698,7 +1698,7 @@ const char *storage_get_flash_manufacturer_name(uint8_t manufacturerId)
                             {
                                 readError = true;
                                 snprintf(ErrorMessage, 40, "Error reading rom: %d", fr);
-                                printf("Error reading rom: %d: %d/%d bytes read\n", fr, totalBytes, filesize);
+                                printf("Error reading rom: %d: %d/%u bytes read\n", fr, totalBytes, (unsigned)filesize);
                                 selectedRom[0] = 0;
                                 break;
                             }
@@ -1712,7 +1712,7 @@ const char *storage_get_flash_manufacturer_name(uint8_t manufacturerId)
                                    totalBytes, getFlashClockHz() / 1000);
                             if (totalBytes != filesize)
                             {
-                                snprintf(ErrorMessage, 40, "Size mismatch: %d != %d\n", totalBytes, filesize);
+                                snprintf(ErrorMessage, 40, "Size mismatch: %d != %u", totalBytes, (unsigned)filesize);
                                 printf("%s\n", ErrorMessage);
                                 selectedRom[0] = 0;
                             }
@@ -1725,7 +1725,9 @@ const char *storage_get_flash_manufacturer_name(uint8_t manufacturerId)
                     }
                     else
                     {
-                        snprintf(ErrorMessage, 40, "ROM too large: %d > %d\n", filesize, maxRomSize);
+                        // A file size has 64 bits, which %d does not take
+                        snprintf(ErrorMessage, 40, "ROM too large: %u KB > %u KB",
+                                 (unsigned)((filesize + 1023) / 1024), (unsigned)maxRomSize / 1024);
                         printf("%s\n", ErrorMessage);
                         selectedRom[0] = 0;
                     }

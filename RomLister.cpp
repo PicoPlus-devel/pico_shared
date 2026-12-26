@@ -175,7 +175,7 @@ namespace Frens
 							}
 							else
 							{
-								printf("Skipping %s, %d KBytes too large.\n", pFile->fname, (pFile->fsize - maxRomSize) / 1024);
+								printf("Skipping %s, %u KBytes too large.\n", pFile->fname, (unsigned)((pFile->fsize - maxRomSize) / 1024));
 							}
 						} else {
 							// always allow .wav files for wavplayer on RP2350

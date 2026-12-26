@@ -310,7 +310,7 @@ namespace FrensSettings
         fr = f_stat(getSettingsFileName(), fno);
         if (fr == FR_OK)
         {
-            printf("Size of %s: %lu bytes\n", getSettingsFileName(), fno->fsize);
+            printf("Size of %s: %lu bytes\n", getSettingsFileName(), (unsigned long)fno->fsize);
             if (fno->fsize != sizeof(settings))
             {
                 printf("Size of %s is not %d bytes, resetting settings\n", getSettingsFileName(), sizeof(settings));

@@ -2138,13 +2138,13 @@ void screenSaverWithArt(bool showdefault = false)
                 if (fr == FR_OK)
                 {
                     fsize = f_size(&fil);
-                    // printf("Reading %s, size: %d bytes\n", PATH, fsize);
+                    // printf("Reading %s, size: %u bytes\n", PATH, (unsigned)fsize);
                     buffer = (uint8_t *)Frens::f_malloc(fsize);
                     size_t r;
                     fr = f_read(&fil, buffer, fsize, &r);
                     if (fr != FR_OK || r != fsize)
                     {
-                        printf("Error reading %s: %d, read %d bytes, expected %d bytes\n", PATH, fr, r, fsize);
+                        printf("Error reading %s: %d, read %u bytes, expected %u bytes\n", PATH, fr, (unsigned)r, (unsigned)fsize);
                         Frens::f_free(buffer);
                         buffer = nullptr;
                     }
@@ -2349,7 +2349,7 @@ int showartwork(uint32_t crc, FSIZE_t romsize)
     if (fr == FR_OK)
     {
         fsize = f_size(&fil);
-        // printf("Reading %s, size: %d bytes\n", PATH, fsize);
+        // printf("Reading %s, size: %u bytes\n", PATH, (unsigned)fsize);
         buffer = (uint8_t *)Frens::f_malloc(fsize);
         size_t r;
         fr = f_read(&fil, buffer, fsize, &r);
@@ -2379,7 +2379,7 @@ int showartwork(uint32_t crc, FSIZE_t romsize)
     if (fr == FR_OK)
     {
         auto fsize = f_size(&fil);
-        printf("Reading %s, size: %d bytes\n", PATH, fsize);
+        printf("Reading %s, size: %u bytes\n", PATH, (unsigned)fsize);
         metadatabuffer = (char *)Frens::f_malloc(fsize + 1);
         size_t r;
         fr = f_read(&fil, metadatabuffer, fsize, &r);
@@ -2568,7 +2568,7 @@ static void showLoadingScreen(const char *message = nullptr, int framesToWait = 
     {
         if (f_size(&fil) == 307200)
         {
-            printf("Reading %s, size: %d bytes\n", ARTFILERGB, f_size(&fil));
+            printf("Reading %s, size: %u bytes\n", ARTFILERGB, (unsigned)f_size(&fil));
             uint32_t *buffer = (uint32_t *)Frens::f_malloc(bufferSize);
             uint16_t *line = hstx_getlineFromFramebuffer(0);
             size_t r;
