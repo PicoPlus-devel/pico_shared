@@ -179,6 +179,9 @@ struct MenuEmulatorOption
     void (*set)(int choice);         // SAVE: the choice to keep
 };
 #define MENU_MAX_EMULATOR_OPTIONS 12 // RoboCop 2 has 12 DIP switches
+// The graphical menu lists them under "Emulator specific". An arcade port defines
+// FRENS_DIP_SWITCHES in its CMakeLists.txt: 1 when they are DIP switches and saving a change
+// restarts the game, 2 when other options are among them. Its panel is a little wider.
 void menuSetEmulatorOptions(const MenuEmulatorOption *options, int count);
 
 // Put a tape in the deck because the console just asked for one. Called from the

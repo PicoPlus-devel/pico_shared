@@ -2292,10 +2292,13 @@ const char *storage_get_flash_manufacturer_name(uint8_t manufacturerId)
     }
 
 #if FRENS_GFX_MENU
+    static bool flashProgressCompact = false;
+
     // The line the drawing needs is taken for one drawing at a time, and not from f_malloc(),
     // which panics: a game may have filled PSRAM by now. The screen then stays as it is.
-    static void flashProgressDraw(const MenuGfx::Progress &p, bool all)
+    static void flashProgressDraw(MenuGfx::Progress p, bool all)
     {
+        p.compact = flashProgressCompact;
         const size_t size = MenuGfx::WIDTH * sizeof(frens_pixel_t);
         const bool menuOpen = MenuGfx::isOpen();
         frens_pixel_t *line = nullptr;
@@ -2319,7 +2322,7 @@ const char *storage_get_flash_manufacturer_name(uint8_t manufacturerId)
     }
 #endif
 
-    void flashProgressBegin(const char *title, const char *name)
+    void flashProgressBegin(const char *title, const char *name, bool compact)
     {
         // Inside initAll() the video normally starts after the flash write;
         // start it now. The settings are loaded by then, so it comes up in the
@@ -2336,6 +2339,7 @@ const char *storage_get_flash_manufacturer_name(uint8_t manufacturerId)
         }
         flashProgressShown = true;
 #if FRENS_GFX_MENU
+        flashProgressCompact = compact;
         flashProgressDraw({title, name, 0, 0, false}, true);
 #else
         flashProgressFill(FP_COL_BG);
@@ -2414,7 +2418,7 @@ const char *storage_get_flash_manufacturer_name(uint8_t manufacturerId)
         }
     }
 
-    void flashProgressBegin(const char *title, const char *name)
+    void flashProgressBegin(const char *title, const char *name, bool)
     {
         startLcdLines(lcdMarginTop, lcdMarginBottom, lcdAudioSamples);
         lcd_lines_set_margins(0, 0); // the whole screen, the game's margins come back at the end

@@ -878,8 +878,12 @@ namespace MenuGfx
 
     void settingsBox(int &x0, int &y0, int &x1, int &y1)
     {
+#if FRENS_DIP_SWITCHES
+        x0 = 30; // an arcade port: the longest of its DIP switches fits
+#else
         x0 = 40; // a 256 pixel wide game picture shows on both sides
-        x1 = WIDTH - 40;
+#endif
+        x1 = WIDTH - x0;
         y0 = 16;
         y1 = HEIGHT - 16;
     }
@@ -1449,11 +1453,13 @@ namespace MenuGfx
     void drawProgress(const Progress &p, bool all)
     {
         const frens_pixel_t *ink = s_ink;
-        constexpr int H = 132, x0 = (WIDTH - MSG_W) / 2, x1 = x0 + MSG_W, y0 = (HEIGHT - H) / 2, y1 = y0 + H;
-        constexpr int in0 = x0 + 12, in1 = x1 - 12, bar = y0 + 76, barH = 10, numbers = bar + barH + 5;
+        constexpr int x0 = (WIDTH - MSG_W) / 2, x1 = x0 + MSG_W, in0 = x0 + 12, in1 = x1 - 12, barH = 10;
+        const int H = p.compact ? 93 : 132, y0 = p.compact ? 97 : (HEIGHT - H) / 2, y1 = y0 + H;
+        const int bar = y0 + (p.compact ? 48 : 76), numbers = bar + barH + 5;
+        const int names = p.compact ? 2 : 3, title = y0 + (p.compact ? 8 : 14), name = y0 + (p.compact ? 22 : 33);
         uint16_t start[3];
         uint8_t len[3];
-        const int lines = all && p.name ? wrapText(p.name, in1 - in0, start, len, 3) : 0;
+        const int lines = all && p.name ? wrapText(p.name, in1 - in0, start, len, names) : 0;
         const uint32_t done = p.finished || p.done > p.total ? p.total : p.done;
         const int filled = p.finished ? in1 - in0 : p.total ? (int)((uint64_t)done * (in1 - in0) / p.total) : 0;
         char kb[28], percent[16];
@@ -1473,12 +1479,12 @@ namespace MenuGfx
             rect(x0 + 1, y0 + 1, x1 - 1, 2, ink[ACCENT]);
             if (all)
             {
-                textCentre(in0, y0 + 14, in1, p.title, ink[SOFT]);
+                textCentre(in0, title, in1, p.title, ink[SOFT]);
                 for (int i = 0; i < lines; i++)
-                    if (inRow(y0 + 33 + i * 11 + (3 - lines) * 5, FONT_CHAR_HEIGHT))
-                        textClip(x0 + (MSG_W - textWidth(p.name + start[i], len[i])) / 2, y0 + 33 + i * 11 + (3 - lines) * 5,
+                    if (inRow(name + i * 11 + (names - lines) * 5, FONT_CHAR_HEIGHT))
+                        textClip(x0 + (MSG_W - textWidth(p.name + start[i], len[i])) / 2, name + i * 11 + (names - lines) * 5,
                                  p.name + start[i], len[i], ink[TEXT], in0, in1);
-                textCentre(in0, y1 - 18, in1, p.note, ink[STAR]);
+                textCentre(in0, y1 - (p.compact ? 15 : 18), in1, p.note, ink[STAR]);
             }
             if (inRow(bar, barH))
             {

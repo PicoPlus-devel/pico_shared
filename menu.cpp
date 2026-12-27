@@ -5180,7 +5180,15 @@ static bool __attribute__((noinline)) gfxArtOffered()
 }
 
 // The panel of the settings shows the options in groups, each with a heading but the first
-static const char *const s_settingGroups[] = {"", "Display", "Sound", "Controls", "Disk System", "Emulator specific", "Menu", "System"};
+static const char *const s_settingGroups[] = {"", "Display", "Sound", "Controls", "Disk System",
+#if FRENS_DIP_SWITCHES == 1
+                                              "DIP switches (restart the game)",
+#elif FRENS_DIP_SWITCHES
+                                              "DIP switches and options",
+#else
+                                              "Emulator specific",
+#endif
+                                              "Menu", "System"};
 static int settingGroup(int option)
 {
     switch (option)

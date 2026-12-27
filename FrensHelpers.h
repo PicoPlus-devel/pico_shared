@@ -321,15 +321,17 @@ namespace Frens
     // Update takes the bytes written so far and the total. End shows 100% and
     // "Done" when ok, until at least 4.5 s after Begin started the video (a
     // monitor needs that long to show the new signal), then clears the screen,
-    // so nothing is left around the game picture.
+    // so nothing is left around the game picture. compact: rows 97 to 189 only,
+    // for flashstore.cpp, whose copy uses the others (the graphical menu's box;
+    // the text screen always fits).
     // Call them between flashEraseSafe()/flashProgramSafe() calls, never from
     // inside one.
 #if HSTX || FRENS_LCD_LINES
-    void flashProgressBegin(const char *title, const char *name);
+    void flashProgressBegin(const char *title, const char *name, bool compact = false);
     void flashProgressUpdate(uint32_t done, uint32_t total);
     void flashProgressEnd(bool ok);
 #else
-    inline void flashProgressBegin(const char *, const char *) {}
+    inline void flashProgressBegin(const char *, const char *, bool = false) {}
     inline void flashProgressUpdate(uint32_t, uint32_t) {}
     inline void flashProgressEnd(bool) {}
 #endif

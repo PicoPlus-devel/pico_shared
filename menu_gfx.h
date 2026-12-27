@@ -329,6 +329,7 @@ namespace MenuGfx
         bool finished;
         const char *note = "Do not power off"; // the bottom line; nullptr: none
         bool count = false;    // done and total are a number of things, not bytes
+        bool compact = false;  // drawn in rows 97 to 189 only, the name on at most 2 lines (flashstore.cpp)
     };
     // all: the whole screen. Otherwise the bar and the numbers only, title and name are not used.
     void drawProgress(const Progress &p, bool all);

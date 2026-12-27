@@ -217,10 +217,15 @@ namespace FlashStore
     // The rows of the framebuffer the progress screen does not draw: shown as
     // BLANK_ROW while a copy uses them (see flashstore.h). The screen draws
     // rows 96 to 189: its text from row 96, the bar at 160..179 and the
-    // percentage under it at 182..189 (progress_bar.cpp: PB_LBL_Y).
+    // percentage under it at 182..189 (progress_bar.cpp: PB_LBL_Y). The graphical
+    // menu's box is rows 97 to 189, with a row of the background above it.
     static constexpr int FREE_TOP_ROWS = 96;     // rows 0..95: 61,440 bytes
     static constexpr int FREE_BOTTOM_FROM = 192; // rows 192..239: 30,720 bytes
+#if FRENS_GFX_MENU
+    static constexpr int BLANK_ROW = 96;
+#else
     static constexpr int BLANK_ROW = 140;        // between "Do not power off." and the status line
+#endif
     static constexpr int ROW_BYTES = 320 * 2;
     static constexpr uint32_t MIN_WINDOW_2 = 24 * 1024; // the window a second stream must leave
 
@@ -290,7 +295,7 @@ namespace FlashStore
         printf("Copying %s into flash: %lu KB\n", s->owner, (unsigned long)(fs_need(s) / 1024));
         const uint64_t t0 = Frens::time_us();
         shown = 0;
-        Frens::flashProgressBegin("Copying game data to flash memory", title);
+        Frens::flashProgressBegin("Copying game to flash memory", title, true);
 
         // the buffers: the framebuffer's free rows, and what the port lends
         uint8_t *fb = (uint8_t *)hstx_getlineFromFramebuffer(0);

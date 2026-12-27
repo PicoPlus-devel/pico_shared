@@ -14,6 +14,10 @@
  *
  * Nothing is kept of the drawing: a changed window is drawn again in full,
  * from the pictures in flash, about 50 KB a frame while it scrolls.
+ *
+ * With the graphical menu (FRENS_GFX_MENU) it is drawn in the menu's theme and
+ * font through MenuGfx::Canvas, a line at a time, and the port adds
+ * arcade_ui.cpp as well.
  */
 #ifdef CAROUSEL_HOST
 #include "carousel_host.h"
@@ -28,6 +32,13 @@ static inline void display_frame_end(void) {}
 #endif
 #include "carousel.h"
 #include "FrensFonts.h"
+#if FRENS_GFX_MENU
+#include <stdio.h>
+#include "arcade_ui.h"
+#ifndef CAROUSEL_HOST
+#include "menu.h"
+#endif
+#endif
 #include "frens_pixel.h"
 
 #include <string.h>
@@ -50,6 +61,7 @@ static inline void display_frame_end(void) {}
 #define REEL_FRAMES 120       // about as long as it runs at full speed
 #define REEL_TICK 6           // two games: frames a game, before it slows down
 #define BLINK_FRAMES 72       // four blinks of 16 frames
+#define REVEAL_US 667000      // the circle after the splash screen
 
 // A direction held this long after its press scrolls on fast, the selection
 // the game in the middle: UP/DOWN a game, LEFT/RIGHT a page of three, in
@@ -92,6 +104,10 @@ static struct
                          // HOLD_FRAMES), 0: none pressed
 } cs;
 static_assert(sizeof(cs) == 12, "the carousel's state");
+#if FRENS_GFX_MENU
+static uint32_t revealAt;  // when the circle began; 0: the screen is whole
+static bool revealWaiting; // it begins with the next drawing
+#endif
 static_assert(CAROUSEL_MAX_GAMES < 512, "cs.n");
 static_assert((uint32_t)CAROUSEL_MAX_GAMES * SLOT_H < 65536u, "cs.offset: the list's rows");
 
@@ -178,12 +194,26 @@ void carouselBegin(const CarouselPort &p, int sel)
     cs.offset = n > 2 ? (uint16_t)offsetOf(cs.sel) : 0;
     cs.prev = 0x1f; // held buttons do not count until released
     cs.dirty = DIRTY_ALL;
+#if FRENS_GFX_MENU
+    revealWaiting = false;
+    revealAt = 0;
+#endif
 }
 
 void carouselRedraw()
 {
+    // The button that left the settings menu, often still held, is not for the list
+    cs.prev = 0x1f;
+    cs.hold = 0;
     cs.dirty = DIRTY_ALL;
 }
+
+#if FRENS_GFX_MENU
+void carouselReveal()
+{
+    revealWaiting = true;
+}
+#endif
 
 void carouselAttract(const CarouselPort &p, int set)
 {
@@ -277,6 +307,10 @@ int carouselFrame(const CarouselPort &p, uint32_t buttons)
     const uint32_t held = buttons & 0x3f;
     const uint32_t pressed = held & ~(uint32_t)cs.prev;
     cs.prev = held & 0x1f;
+#if FRENS_GFX_MENU
+    // every frame: it keeps the sound output fed as well
+    menuClicks(pressed & (CAROUSEL_UP | CAROUSEL_DOWN | CAROUSEL_LEFT | CAROUSEL_RIGHT), pressed & CAROUSEL_PLAY);
+#endif
 
     if (cs.reel)
     {
@@ -397,6 +431,182 @@ static inline uint16_t grey(uint16_t c)
     return (uint16_t)((y << 8) | (y << 4) | y);
 #endif
 }
+
+#if FRENS_GFX_MENU
+
+// --- Drawing with the graphical menu ---------------------------------------------
+
+namespace C = MenuGfx::Canvas;
+#define TEXT_X1 314
+#define GFX_TEXT_X 150
+
+// A run of window rows from one slot, or from none
+struct Span
+{
+    int k; // index, -1: none
+    int rows;
+    int r0; // its first row in the slot
+    const uint16_t *pic;
+    const char *title, *sub;
+    uint16_t start[TITLE_LINES + 1];
+    uint8_t len[TITLE_LINES + 1];
+    int lines;
+    int textTop; // in the slot
+    bool active, large;
+};
+
+// The title in twice the size when it takes three lines and no word is cut,
+// else twice as high only
+static void spanText(const CarouselPort &p, Span &s, int set)
+{
+    s.title = p.title ? p.title(set) : nullptr;
+    s.sub = p.subtitle ? p.subtitle(set) : nullptr;
+    if (s.sub && !s.sub[0])
+        s.sub = nullptr;
+    constexpr int W = TEXT_X1 - GFX_TEXT_X;
+    s.lines = 0;
+    if (s.title)
+    {
+        int n = MenuGfx::wrapText(s.title, W / 2, s.start, s.len, TITLE_LINES + 1);
+        s.large = n <= TITLE_LINES;
+        for (int i = 0; i < n && s.large; i++)
+            s.large = MenuGfx::textWidth(s.title + s.start[i], s.len[i]) - 1 <= W / 2 &&
+                      (i + 1 == n || s.title[s.start[i] + s.len[i]] == ' ');
+        if (!s.large)
+            n = MenuGfx::wrapText(s.title, W, s.start, s.len, TITLE_LINES);
+        s.lines = n;
+    }
+    int h = s.lines ? s.lines * TITLE_PITCH - 2 : 0;
+    if (s.sub)
+        h += (h ? SUB_GAP : 0) + 8;
+    s.textTop = PIC_Y + (CAROUSEL_PIC_H - h) / 2;
+}
+
+static int spansOf(const CarouselPort &p, Span *s)
+{
+    int k = 0;
+    for (int wy = 0; wy < WIN_H; wy++)
+    {
+        int r = 0;
+        const int slot = slotAt(wy, &r);
+        if (k && s[k - 1].k == slot)
+        {
+            s[k - 1].rows++;
+            continue;
+        }
+        Span &t = s[k++];
+        memset(&t, 0, sizeof(t));
+        t.k = slot;
+        t.rows = 1;
+        t.r0 = r;
+        t.active = (slot == (int)cs.sel) && !blinkOff();
+        if (slot >= 0)
+        {
+            const int set = setAt(p, slot);
+            t.pic = p.picture ? p.picture(set) : nullptr;
+            spanText(p, t, set);
+        }
+    }
+    return k;
+}
+
+// Row r of a slot, on screen row y
+static void slotRow(const Span &s, int r, int y)
+{
+    if (s.k < 0)
+        return;
+    const int top = y - r;
+    if (s.pic)
+    {
+        const int w = s.pic[0], h = s.pic[1];
+        const int x = PIC_X + (CAROUSEL_PIC_W - w) / 2, y0 = PIC_Y + (CAROUSEL_PIC_H - h) / 2, py = r - y0;
+        if (s.active)
+            C::box(x - 2, top + y0 - 2, x + w + 2, h + 4, 1, MenuGfx::ACCENT);
+        if (py >= 0 && py < h && w <= CAROUSEL_PIC_W)
+        {
+            const uint16_t *src = s.pic + 2 + py * w;
+            frens_pixel_t *d = MenuGfx::lineBuffer() + x;
+            if (s.active)
+                memcpy(d, src, w * sizeof(uint16_t));
+            else
+                for (int i = 0; i < w; i++)
+                    d[i] = grey(src[i]);
+        }
+    }
+    for (int i = 0; i < s.lines; i++)
+        C::part(GFX_TEXT_X, top + s.textTop + i * TITLE_PITCH, TEXT_X1, s.title + s.start[i], s.len[i],
+                s.active ? MenuGfx::TEXT : MenuGfx::SOFT, s.large ? C::Size::LARGE : C::Size::TALL);
+    if (s.sub)
+        C::text(GFX_TEXT_X, top + s.textTop + (s.lines ? s.lines * TITLE_PITCH - 2 + SUB_GAP : 0), TEXT_X1, s.sub,
+                s.active ? MenuGfx::FOLDER : MenuGfx::SOFT);
+}
+
+void carouselRender(const CarouselPort &p)
+{
+    if (!cs.dirty && !revealWaiting && !revealAt)
+        return;
+    // An SPI LCD (FRENS_LCD) still sending the last frame: drawn next time, not torn while it
+    // scrolls. Elsewhere always true.
+    if (!display_frame_begin())
+        return;
+    {
+        const ArcadeUi::Drawing drawing;
+        if (drawing)
+        {
+            int circle = 0;
+            if (revealWaiting)
+            {
+                revealWaiting = false;
+                revealAt = time_us_32() | 1;
+            }
+            if (revealAt)
+            {
+                const uint32_t t = (time_us_32() - revealAt) / 1000;
+                circle = t >= REVEAL_US / 1000 ? MenuGfx::CIRCLE_ALL
+                                               : 1 + (int)(t * t * (MenuGfx::CIRCLE_ALL - 1) / ((REVEAL_US / 1000) * (REVEAL_US / 1000)));
+                if (circle >= MenuGfx::CIRCLE_ALL)
+                    circle = revealAt = 0;
+                cs.dirty = DIRTY_ALL;
+            }
+            const uint8_t dirty = cs.dirty;
+            cs.dirty = 0;
+            char buf[20];
+            if ((dirty & DIRTY_HEADER) || ((dirty & DIRTY_WINDOW) && cs.n > 1))
+            {
+                snprintf(buf, sizeof(buf), "%d / %d", (int)cs.sel + 1, (int)cs.n);
+                ArcadeUi::header(p.header, buf, circle);
+            }
+            if (dirty & DIRTY_WINDOW)
+            {
+                Span spans[4];
+                const int nspans = cs.n ? spansOf(p, spans) : 0;
+                int y = WIN_Y;
+                for (const Span *s = spans; s < spans + nspans; s++)
+                    for (int i = 0; i < s->rows; i++, y++)
+                    {
+                        C::line(y, MenuGfx::BG);
+                        slotRow(*s, s->r0 + i, y);
+                        C::show(circle);
+                    }
+                for (; y < FOOT_Y; y++)
+                {
+                    C::line(y, MenuGfx::BG);
+                    C::show(circle);
+                }
+            }
+            if (dirty & DIRTY_FOOTER)
+            {
+                const bool counts = !cs.reel && p.timeoutFrames > 0;
+                if (counts)
+                    snprintf(buf, sizeof(buf), "Starts in %d s", secsLeft(p.timeoutFrames));
+                ArcadeUi::footer("A play   SELECT+START settings", counts ? buf : nullptr, circle);
+            }
+        }
+    }
+    display_frame_end();
+}
+
+#else
 
 // Row `gr` (0-7) of n characters at x, the background already black
 static void textRow(uint16_t *dst, int x, const char *s, int n, int gr, uint16_t fg)
@@ -623,3 +833,4 @@ void carouselRender(const CarouselPort &p)
     }
     display_frame_end();
 }
+#endif
