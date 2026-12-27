@@ -54,6 +54,14 @@ void menu(const char *title, char *errorMessage, bool isFatalError, bool showSpl
 void ClearScreen(int color);
 void putText(int x, int y, const char *text, int fgcolor, int bgcolor, bool wraplines = false, int offset = 0);
 void splash();  // is emulator specific
+// The splash screen, for an application that does not call menu(): the video and the sound run
+// already. Returns when it is over or a button is pressed; its page stays on the screen.
+void showSplashScreen();
+#if FRENS_GFX_MENU
+// The button clicks, for a list of the application's own: once per frame, with what was pressed in
+// it. Nothing else may give sound to the output meanwhile.
+void menuClicks(bool direction, bool button);
+#endif
 int showSettingsMenu(bool calledFromGame = false);
 
 // Optional FDS disk-swap hooks. The NES emulator wires these up to its

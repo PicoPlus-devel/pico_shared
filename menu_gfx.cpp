@@ -1461,6 +1461,8 @@ namespace MenuGfx
             snprintf(kb, sizeof(kb), "Done");
         else if (!p.total)
             kb[0] = 0; // nothing read yet
+        else if (p.count)
+            snprintf(kb, sizeof(kb), "%u of %u", (unsigned)done, (unsigned)p.total);
         else
             snprintf(kb, sizeof(kb), "%u of %u KB", (unsigned)(done / 1024), (unsigned)((p.total + 1023) / 1024));
         snprintf(percent, sizeof(percent), "%d%%", filled * 100 / (in1 - in0));
@@ -1476,7 +1478,7 @@ namespace MenuGfx
                     if (inRow(y0 + 33 + i * 11 + (3 - lines) * 5, FONT_CHAR_HEIGHT))
                         textClip(x0 + (MSG_W - textWidth(p.name + start[i], len[i])) / 2, y0 + 33 + i * 11 + (3 - lines) * 5,
                                  p.name + start[i], len[i], ink[TEXT], in0, in1);
-                textCentre(in0, y1 - 18, in1, "Do not power off", ink[STAR]);
+                textCentre(in0, y1 - 18, in1, p.note, ink[STAR]);
             }
             if (inRow(bar, barH))
             {
@@ -1644,6 +1646,52 @@ namespace MenuGfx
             textCentre(0, HEIGHT - 12, WIDTH, s.link, ink[SOFT]);
             firework(tick);
             copyLine(all ? 0 : x0 - 2, WIDTH, Paint::OPAQUE);
+        }
+    }
+
+    // ---- a screen of the application's own -----------------------------------------------------
+
+    namespace Canvas
+    {
+        void line(int y, Ink back)
+        {
+            s_y = y;
+            MenuGfx::fill(0, WIDTH, s_ink[back]);
+        }
+        void fill(int x0, int top, int x1, int h, Ink c) { rect(x0, top, x1, h, s_ink[c]); }
+        void box(int x0, int top, int x1, int h, int radius, Ink c) { MenuGfx::box(x0, top, x1, h, radius, s_ink[c]); }
+        void text(int x0, int top, int x1, const char *s, Ink c) { MenuGfx::text(x0, top, x1, s, s_ink[c]); }
+        void textRight(int x0, int top, int x1, const char *s, Ink c) { MenuGfx::textRight(x0, top, x1, s, s_ink[c]); }
+        void textCentre(int x0, int top, int x1, const char *s, Ink c) { MenuGfx::textCentre(x0, top, x1, s, s_ink[c]); }
+        void part(int x, int top, int x1, const char *s, int n, Ink c, Size size)
+        {
+            if (size == Size::LARGE)
+                bigText(x, top, x1, s, n, s_ink[c]);
+            else if (size == Size::NORMAL)
+                textClip(x, top, s, n, s_ink[c], x, x1);
+            else if (inRow(top, 2 * FONT_CHAR_HEIGHT))
+            {
+                const int y = s_y;
+                s_y = top + (y - top) / 2;
+                textClip(x, top, s, n, s_ink[c], x, x1);
+                s_y = y;
+            }
+        }
+        void stars(int x, int top, int rating) { MenuGfx::stars(x, top, rating, s_ink[STAR], s_ink[LINE]); }
+        void scrollBar(int x, int top, int h, int first, int rows, int count)
+        {
+            MenuGfx::scrollBar(x, top, h, first, rows, count, s_ink[ACCENT], s_ink[PANEL]);
+        }
+        void code(int x, int top, const Code &code)
+        {
+            if (inRow(top, codeSide(code)))
+                codeRow(code, x, top);
+        }
+        void show(int circle)
+        {
+            s_circle = circle;
+            copyLine(0, WIDTH, Paint::OPAQUE);
+            s_circle = 0;
         }
     }
 }

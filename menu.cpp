@@ -2413,6 +2413,13 @@ static void gfxClick(int buttons)
 #endif
 }
 
+void menuClicks(bool direction, bool button)
+{
+    if (direction || button)
+        gfxClick(button ? A : UP);
+    gfxPumpClicks();
+}
+
 // A game goes on with an empty sound buffer, as it left it: what the menu put in it is played
 // first, at most 35 ms. Otherwise the game would run with a full one and lose samples.
 struct GfxSoundDrain
@@ -2506,7 +2513,13 @@ void showSplashScreen()
 #if FRENS_GFX_MENU
     if (Frens::Video::fbActive())
     {
+        // Not open yet in an application without a rom browser
+        const bool open = MenuGfx::isOpen();
+        if (!open)
+            gfxLayout(settings.lcd.menuTheme);
         gfxSplashScreen();
+        if (!open)
+            MenuGfx::end();
         return;
     }
 #endif
@@ -5572,6 +5585,10 @@ int showSettingsMenu(bool calledFromGame)
         {
             if (gfxArtOffered())
                 visibleIndices[visibleCount++] = MOPT_BOX_ART;
+        }
+        // An application without a rom browser asks for the tune: it has no other place for it
+        if (i == MOPT_FONT_BACK_COLOR && graphic && (!calledFromGame || g_settings_visibility[MOPT_MENU_TUNE] > 0))
+        {
             visibleIndices[visibleCount++] = MOPT_MENU_TUNE;
         }
         if (i == MOPT_FONT_BACK_COLOR && graphic)

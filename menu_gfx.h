@@ -327,6 +327,8 @@ namespace MenuGfx
         const char *name; // of the game, at most 3 lines
         uint32_t done, total; // bytes
         bool finished;
+        const char *note = "Do not power off"; // the bottom line; nullptr: none
+        bool count = false;    // done and total are a number of things, not bytes
     };
     // all: the whole screen. Otherwise the bar and the numbers only, title and name are not used.
     void drawProgress(const Progress &p, bool all);
@@ -360,6 +362,30 @@ namespace MenuGfx
     // up and explodes at SPLASH_BURST, the last chord. From SPLASH_FRAMES on only the title's colours move.
     constexpr int SPLASH_BURST = 216, SPLASH_FRAMES = SPLASH_BURST + 90;
     void drawSplash(const Splash &s, int tick = SPLASH_FRAMES, bool all = true);
+
+    // ---- a screen of the application's own ------------------------------------------------
+    // For a list that is not the rom browser, such as pico-neogeo's carousel. Between begin() and
+    // end(), for every row: line(), what crosses that row, show().
+    namespace Canvas
+    {
+        enum class Size : uint8_t
+        {
+            NORMAL,
+            TALL, // twice as high, 16 rows
+            LARGE // twice as high and as wide
+        };
+        void line(int y, Ink back);
+        void fill(int x0, int top, int x1, int h, Ink c);
+        void box(int x0, int top, int x1, int h, int radius, Ink c); // rounded corners, radius 0-3
+        void text(int x0, int top, int x1, const char *s, Ink c);    // ends in "..." when it is too long
+        void textRight(int x0, int top, int x1, const char *s, Ink c);
+        void textCentre(int x0, int top, int x1, const char *s, Ink c);
+        void part(int x, int top, int x1, const char *s, int n, Ink c, Size size = Size::NORMAL); // n characters
+        void stars(int x, int top, int rating); // 0-10, 59 pixels wide
+        void scrollBar(int x, int top, int h, int first, int rows, int count);
+        void code(int x, int top, const Code &code); // 2 * size + 16 wide and high
+        void show(int circle = 0); // circle: see Browser::circle
+    }
 }
 
 // The application's page, next to its splash() for the text menu. The version is filled in.
