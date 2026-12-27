@@ -30,16 +30,18 @@ namespace MenuBrowser
         char keys[64];
         char status[64];
         char version[30];
+        bool wide; // the list over the full width; a game is then looked up for its info screen only
     };
 
     // system: the name of the pack's folder. crcOffset: bytes the CRC leaves out at the start of a
-    // rom. pack: there is a metadata pack on the card; without one no rom is read.
-    void open(const char *system, int crcOffset, bool pack);
+    // rom. pack: there is a metadata pack on the card; without one no rom is read, and code (the
+    // link to the pack, may be nullptr) is shown in place of the box art.
+    void open(const char *system, int crcOffset, bool pack, const MenuGfx::Code *code = nullptr);
     void close();
     // Something else was on the screen: draw everything again in the next frame()
     void redraw();
     // The files on the card may have changed: look the selected game up again
-    void forget();
+    void forget(bool pack);
     // One frame of the browser. first and selected are indices in entries.
     void frame(const Frens::RomLister::RomEntry *entries, int count, int first, int selected, const Look &look);
 

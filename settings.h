@@ -42,7 +42,10 @@ struct settings
                                  // the screen, so the picture cannot tear but they run slower;
                                  // 0 = the screen is refreshed continuously (SNES: 60 fps instead
                                  // of 40 with frame skip off, no tearing seen on the Touch Deck)
-        uint8_t reserved : 3;    // spare bits; reset to 0
+        uint8_t reserved : 2;    // spare bits; reset to 0
+        uint8_t menuHideArt : 1; // not of the LCD: 1 = the graphical rom browser shows the list over
+                                 // the full width, without the box art. The other builds keep it as
+                                 // the file has it, as menuTheme.
         uint8_t menuTheme : 2;   // not of the LCD: the colors of the graphical menu (menu_gfx.h),
                                  // 0 = dark. The other builds keep it as the file has it.
     } lcd;

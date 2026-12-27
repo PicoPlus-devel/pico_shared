@@ -54,6 +54,8 @@ namespace MenuBrowser
         char system[12];
         int crcOffset;
         bool pack;
+        const Code *code; // shown when there is no pack
+        bool wide;
 
         uint8_t pending; // Parts to draw
         uint32_t key;    // the selected entry: path and name
@@ -472,6 +474,7 @@ namespace MenuBrowser
         g.year = S->year;
         g.released = S->released;
         g.players = S->players;
+        g.code = S->pack ? nullptr : S->code;
         S->title[0] = S->genre[0] = S->maker[0] = S->year[0] = S->released[0] = S->players[0] = 0;
         S->text = nullptr;
         S->lines = -1;
@@ -494,7 +497,7 @@ namespace MenuBrowser
         {
             const bool music = !strcasecmp(extensionOf(e->Path), ".wav");
             g.state = music ? Game::MUSIC : Game::WAITING;
-            S->step = music ? Step::IDLE : Step::REST;
+            S->step = music || S->wide ? Step::IDLE : Step::REST;
             withoutExtension(S->row, sizeof(S->row), e->Path);
             copy(S->title, sizeof(S->title), S->row);
         }
@@ -520,7 +523,7 @@ namespace MenuBrowser
                                                                                                        : Icon::ROM;
     }
 
-    void open(const char *system, int crcOffset, bool pack)
+    void open(const char *system, int crcOffset, bool pack, const Code *code)
     {
         if (!S)
             S = (State *)Frens::f_malloc(sizeof(State));
@@ -528,6 +531,7 @@ namespace MenuBrowser
         copy(S->system, sizeof(S->system), system);
         S->crcOffset = crcOffset;
         S->pack = pack;
+        S->code = code;
         S->pending = ALL;
         S->key = 0;
         S->selected = -1;
@@ -549,15 +553,26 @@ namespace MenuBrowser
             return;
         S->pending = ALL;
         S->infoScreen = false;
+        if (S->wide)
+        {
+            // Nothing more is looked up, and no picture may come into the list. A search that was
+            // not finished starts again with the next info screen.
+            closeFile();
+            S->step = Step::IDLE;
+            if (S->game.state == Game::READING)
+                S->game.state = Game::WAITING;
+        }
         // The picture is not kept: from the card again
-        if (S->game.artWidth)
+        else if (S->game.artWidth)
             openArt();
     }
 
-    void forget()
+    void forget(bool pack)
     {
-        if (S)
-            S->key = 0;
+        if (!S)
+            return;
+        S->pack = pack;
+        S->key = 0;
     }
 
     // The texts around the list; a changed one is drawn again
@@ -594,6 +609,13 @@ namespace MenuBrowser
         if (!S)
             return;
         const Frens::RomLister::RomEntry *e = selected >= 0 && selected < count ? &entries[selected] : nullptr;
+        if (look.wide != S->wide)
+        {
+            S->wide = look.wide;
+            S->key = 0;
+            S->pending = ALL;
+        }
+        browserWide(S->wide);
         const uint32_t key = e ? hash(e->Path, hash(look.path, 2166136261u)) | 1 : 1;
         if (key != S->key)
         {
@@ -640,7 +662,7 @@ namespace MenuBrowser
         S->pending = ALL;
         S->top = 0;
         S->lines = -1;
-        if (S->step == Step::REST)
+        if (S->step == Step::REST || (S->step == Step::IDLE && S->game.state == Game::WAITING))
             S->step = Step::FIND;
         else if (S->game.artWidth)
             openArt(); // at its other place

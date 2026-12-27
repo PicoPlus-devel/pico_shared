@@ -9,6 +9,8 @@ On the RP2350 an application can replace the text menu by a graphical one:
 2. Define `void splashPage(MenuGfx::Splash &page)`, which fills in the picture, title and credits of the splash
    screen. `splash()` remains in use for the text menu. Add the file for RP2350 builds only, so that RP2040 builds do not change.
 3. Convert the picture with `tools/mkpicture8.py`.
+4. Optional: make a QR code of the link to the metadata pack with `tools/mkqr.py` and set `page.metadata`. The rom
+   browser shows it in the box art window when there is no pack on the card.
 
 `splash_gfx.cpp` of pico-infonesPlus is the example. `menu_gfx.cpp` draws the screens, `menu_browser.cpp` finds the
 metadata of the selected file, and `menu.cpp` handles the buttons and the settings as for the text menu. The

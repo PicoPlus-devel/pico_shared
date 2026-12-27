@@ -178,6 +178,14 @@ namespace Frens
         for (;;) tight_loop_contents();
     }
 
+    void reboot()
+    {
+        resetWifi();
+        // Not watchdog_enable(): that one marks a restart to start the game in flash
+        watchdog_reboot(0, 0, 0);
+        for (;;) tight_loop_contents();
+    }
+
     void markLaunchedFromBootloader()
     {
         watchdog_hw->scratch[LOADER_LAUNCH_SCRATCH] = LOADER_LAUNCH_MAGIC;

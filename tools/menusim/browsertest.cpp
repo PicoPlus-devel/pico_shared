@@ -11,6 +11,9 @@
 #include <string.h>
 #include <strings.h>
 #include <vector>
+#ifdef CODE
+#include CODE // metadataCode, an application's metadata_code.h
+#endif
 
 using namespace MenuGfx;
 typedef Frens::RomLister::RomEntry Entry;
@@ -242,7 +245,7 @@ int main(int argc, char **argv)
     for (n = 0; n < 100 && !artShown(crc, false); n++)
         frames(1);
     check(n < 10, "the picture is back at once after another screen");
-    MenuBrowser::forget();
+    MenuBrowser::forget(true);
     frames(60);
     check(artShown(crc, false), "and after the card may have changed");
 
@@ -280,11 +283,11 @@ int main(int argc, char **argv)
         fclose(f);
         if (damage == 2 && truncate(cache.c_str(), 1000))
             return 1;
-        MenuBrowser::forget();
+        MenuBrowser::forget(true);
         frames(300);
         check(artShown(crc, false), damage == 0 ? "a CRC file full of noise is replaced" : damage == 1 ? "noise in its entries is not believed" : "a CRC file cut short is replaced");
         host.reads = 0;
-        MenuBrowser::forget();
+        MenuBrowser::forget(true);
         frames(100);
         check(host.reads < 20 && artShown(crc, false), "   and works again");
     }
@@ -336,7 +339,7 @@ int main(int argc, char **argv)
     check(artShown(crc, false), "   and the browser comes back");
     // Opened before the lookup has started, and halfway a rom that is not in the CRC file
     remove(cache.c_str());
-    MenuBrowser::forget();
+    MenuBrowser::forget(true);
     frames(3);
     MenuBrowser::infoOpen();
     info(2, 0);
@@ -358,7 +361,7 @@ int main(int argc, char **argv)
             static frens_pixel_t onceInfo[HEIGHT][WIDTH];
             memset(fb, fill ? 0x55 : 0x2A, sizeof(fb));
             MenuBrowser::redraw();
-            MenuBrowser::forget(); // a long name starts to scroll after 60 frames
+            MenuBrowser::forget(true); // a long name starts to scroll after 60 frames
             frames(50);
             if (fill)
                 browser = !memcmp(once, fb, sizeof(fb));
@@ -412,6 +415,103 @@ int main(int argc, char **argv)
     frames(200);
     save("t-nopack");
     check(host.reads == 0 && host.writes == 0, "without a metadata pack nothing is read or written");
+    // The link to it in place of the box art, on white, and gone once there is a pack
+#ifdef CODE
+    MenuBrowser::close();
+    MenuBrowser::open(pack, crcOffset, false, &metadataCode);
+    const auto codeShown = [&] {
+        const int side = 2 * metadataCode.size + 16;
+        for (int y0 = 0; y0 + side <= HEIGHT; y0++)
+            for (int x0 = WIDTH / 2; x0 + side <= WIDTH; x0++)
+            {
+                bool all = true;
+                for (int y = 0; all && y < side; y++)
+                    for (int x = 0; all && x < side; x++)
+                    {
+                        const int row = (y - 8) / 2, col = (x - 8) / 2;
+                        const bool inside = y >= 8 && x >= 8 && row < metadataCode.size && col < metadataCode.size;
+                        const bool dark = inside && (metadataCode.bits[row * ((metadataCode.size + 7) / 8) + col / 8] >> (7 - col % 8) & 1);
+                        all = fb[y0 + y][x0 + x] == (dark ? FRENS_RGB(0, 0, 0) : FRENS_RGB(255, 255, 255));
+                    }
+                if (all)
+                    return true;
+            }
+        return false;
+    };
+    for (int theme = 0; theme < THEMES; theme++)
+    {
+        begin(fbLine, theme, theme == 2 ? 8 : 0, theme == 2 ? 8 : 0);
+        MenuBrowser::redraw();
+        go(theme == 1 ? 0 : game);
+        frames(200);
+        check(codeShown(), "without a pack the QR code is there, module for module, with its white edge");
+        save(theme == 0 ? "t-code-0" : theme == 1 ? "t-code-1" : "t-code-2");
+    }
+    begin(fbLine, 0, 0, 0);
+    MenuBrowser::redraw();
+    MenuBrowser::forget(true);
+    go(game);
+    frames(400);
+    check(!codeShown() && artShown(crc, false), "a pack was put on the card: the box art in place of the code");
+#endif
+    // The list alone, over the full width
+    look.wide = true;
+    const int narrow = browserNameWidth();
+    bool complete = true;
+    for (int m = 0; m < 6; m++)
+    {
+        begin(fbLine, m % THEMES, m >= 3 ? 8 : 0, m >= 3 ? 8 : 0);
+        for (int fill = 0; fill < 2; fill++)
+        {
+            memset(fb, fill ? 0x55 : 0x2A, sizeof(fb));
+            MenuBrowser::redraw();
+            MenuBrowser::forget(true);
+            frames(50);
+            if (fill)
+                complete = complete && !memcmp(once, fb, sizeof(fb));
+            memcpy(once, fb, sizeof(fb));
+        }
+        if (m == 0 || m == 4)
+            save(m ? "t-wide-overscan" : "t-wide");
+    }
+    check(complete, "the wide list covers the whole screen, in every theme, with and without overscan");
+    begin(fbLine, 0, 0, 0);
+    MenuBrowser::redraw();
+    frames(2);
+    check(browserNameWidth() > narrow + 100, "the names have the width of the box art too");
+    host.reads = host.opens = 0;
+    for (int i = 0; i < (int)entries.size(); i++)
+    {
+        go(i);
+        frames(40);
+    }
+    check(!host.reads && !host.opens, "and nothing is looked up for it");
+    go(game);
+    frames(40);
+    memcpy(once, fb, sizeof(fb));
+    for (int visit = 0; visit < 3; visit++)
+    {
+        MenuBrowser::infoOpen();
+        info(visit == 1 ? 3 : 400, 0); // the second time closed before it was complete
+        const bool there = visit == 1 || artShown(crc, true);
+        MenuBrowser::redraw();
+        frames(3);
+        check(there && !memcmp(once, fb, sizeof(fb)) && host.openFiles == 0, "   but its info screen has everything, and the list comes back alone");
+        frames(40);
+        check(host.openFiles == 0, "   and nothing goes on behind it");
+    }
+    for (size_t i = 0; i < entries.size(); i++)
+        if (!entries[i].IsDirectory && strlen(entries[i].Path) > 60)
+        {
+            go((int)i);
+            frames(140);
+            save("t-wide-long");
+            break;
+        }
+    go(game);
+    look.wide = false;
+    frames(400);
+    check(artShown(crc, false) && browserNameWidth() == narrow, "and the box art back beside the list");
     MenuBrowser::close();
     // Closed in the middle of a rom
     remove(cache.c_str());

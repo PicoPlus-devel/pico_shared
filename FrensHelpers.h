@@ -355,6 +355,8 @@ namespace Frens
     //       the picker; the bootloader should then skip its resume jump.
     bool isLaunchedFromBootloader();
     void rebootToBootloader();
+    // Restarts the board as after power on: the splash screen and the menu, under pico-bootLoader its picker.
+    void reboot();
     void markLaunchedFromBootloader();
     bool consumeReturnToBootloaderRequest();
 

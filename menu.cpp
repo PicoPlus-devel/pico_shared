@@ -429,14 +429,14 @@ void getButtonLabels(char *buttonLabel1, char *buttonLabel2)
     }
 }
 
+static FrensSettings::emulators s_artworkCheckedFor = FrensSettings::emulators::MULTI;
 static bool isArtWorkEnabled()
 {
     char PATH[FF_MAX_LFN];
     FILINFO fi;
     static bool artworkEnabled = false;
-    static FrensSettings::emulators lastEmulatorType = FrensSettings::emulators::MULTI;
     FrensSettings::emulators currentEmulatorType = FrensSettings::getEmulatorType();
-    if (lastEmulatorType == currentEmulatorType)
+    if (s_artworkCheckedFor == currentEmulatorType)
     {
         return artworkEnabled;
     }
@@ -481,7 +481,7 @@ static bool isArtWorkEnabled()
     default:
         return false;
     }
-    lastEmulatorType = FrensSettings::getEmulatorType();
+    s_artworkCheckedFor = FrensSettings::getEmulatorType();
     if (PATH[0])
     {
         printf("Checking for artwork at: %s\n", PATH);
@@ -4873,7 +4873,7 @@ bool menuCassettePrompt(int wantRecord)
 
 #if FRENS_GFX_MENU
 // The panel of the settings shows the options in groups, each with a heading but the first
-static const char *const s_settingGroups[] = {"", "Display", "Sound", "Controls", "Disk System", "Options", "Menu", "System"};
+static const char *const s_settingGroups[] = {"", "Display", "Sound", "Controls", "Disk System", "Emulator specific", "Menu", "System"};
 static int settingGroup(int option)
 {
     switch (option)
@@ -4898,7 +4898,6 @@ static int settingGroup(int option)
     case MOPT_EXTERNAL_AUDIO:
     case MOPT_VOLUME_CONTROL:
     case MOPT_FRUITJAM_VUMETER:
-    case MOPT_FM_AUDIO:
         return 2;
     case MOPT_RAPID_FIRE_ON_A:
     case MOPT_RAPID_FIRE_ON_B:
@@ -4909,13 +4908,17 @@ static int settingGroup(int option)
     case MOPT_AUTO_INSERT_FDS_DISK_A:
     case MOPT_AUTO_SWAP_FDS_DISK:
         return 4;
+    case MOPT_FM_AUDIO:
+        return 5;
     case MOPT_FONT_COLOR: // the theme, here
+    case MOPT_BOX_ART:
     case MOPT_MENU_OVERSCAN:
         return 6;
     case MOPT_OVERCLOCK:
     case MOPT_DISABLE_PSRAM:
     case MOPT_DATE_TIME:
     case MOPT_CONTROLLER_TEST:
+    case MOPT_REBOOT:
     case MOPT_ENTER_BOOTSEL_MODE:
     case MOPT_USB_DRIVE_MODE:
         return 7;
@@ -4946,8 +4949,8 @@ static int groupSettings(int *options, int count)
 static bool settingIsAction(int option)
 {
     return option == MOPT_EXIT_GAME || option == MOPT_RESET_GAME || option == MOPT_REBOOT_TO_LOADER || option == MOPT_SAVE_RESTORE_STATE ||
-           option == MOPT_RECENT_GAMES || option == MOPT_CONTROLLER_TEST || option == MOPT_ENTER_BOOTSEL_MODE ||
-           option == MOPT_USB_DRIVE_MODE || option == MOPT_DATE_TIME || option == MOPT_CASSETTE;
+           option == MOPT_RECENT_GAMES || option == MOPT_CONTROLLER_TEST || option == MOPT_REBOOT ||
+           option == MOPT_ENTER_BOOTSEL_MODE || option == MOPT_USB_DRIVE_MODE || option == MOPT_DATE_TIME || option == MOPT_CASSETTE;
 }
 
 // How an option is drawn: a switch, a slider, a value to choose
@@ -5232,6 +5235,8 @@ int showSettingsMenu(bool calledFromGame)
         // The three action entries that close the list are appended after this
         // loop in a fixed order, so skip them here.
         if (i == MOPT_CONTROLLER_TEST) continue;
+        if (i == MOPT_REBOOT) continue;
+        if (i == MOPT_BOX_ART) continue;        // listed with the menu colors, below
         if (i == MOPT_ENTER_BOOTSEL_MODE) continue;
         if (i == MOPT_USB_DRIVE_MODE) continue;
         if (i == MOPT_DATE_TIME) continue;      // listed in the fixed tail, below
@@ -5257,6 +5262,13 @@ int showSettingsMenu(bool calledFromGame)
                 visibleIndices[visibleCount++] = i;
             }
         }
+#if FRENS_GFX_MENU
+        // Box art or the list alone, below the theme. In-game there is no list to see it in.
+        if (i == MOPT_FONT_BACK_COLOR && graphic && !calledFromGame)
+        {
+            visibleIndices[visibleCount++] = MOPT_BOX_ART;
+        }
+#endif
         // Overscan in menu goes right after the menu colors: it is appended at the end
         // of the enum, but it belongs with them. Forced visible for the same reason as
         // MOPT_RECENT_GAMES above; only -1 hides it.
@@ -5310,6 +5322,14 @@ int showSettingsMenu(bool calledFromGame)
     {
         visibleIndices[visibleCount++] = MOPT_CONTROLLER_TEST;
     }
+    // Forced visible for the same reason as MOPT_RECENT_GAMES above. Not beside Return to boot
+    // loader: a restart ends in the loader's picker too.
+    if (g_settings_visibility[MOPT_REBOOT] >= 0 && g_settings_visibility[MOPT_REBOOT_TO_LOADER] <= 0)
+    {
+        visibleIndices[visibleCount++] = MOPT_REBOOT;
+    }
+    bool rebootAsked = false; // in a game: chosen once, the help line asks for the second time
+    static const char *const rebootWarning = "Progress is lost. Press again to reboot";
     if (g_settings_visibility[MOPT_ENTER_BOOTSEL_MODE] > 0)
     {
         visibleIndices[visibleCount++] = MOPT_ENTER_BOOTSEL_MODE;
@@ -5435,6 +5455,8 @@ int showSettingsMenu(bool calledFromGame)
                 s_gfxClear = true; // the rom browser behind the panel has the other colors
             }
             gfxSettings(panel, visibleIndices, visibleCount, onActionRow ? -1 : selectedOptionIndex, actionSubSelect, settingsChanged, working);
+            if (rebootAsked)
+                panel.help = rebootWarning;
             gfxPanel(panel);
         }
 #endif
@@ -5502,6 +5524,20 @@ int showSettingsMenu(bool calledFromGame)
             {
                 label = "Reset game";
                 value = "";
+                break;
+            }
+            case MenuSettingsIndex::MOPT_REBOOT:
+            {
+                label = "Reboot";
+                value = "";
+                break;
+            }
+            case MenuSettingsIndex::MOPT_BOX_ART:
+            {
+                label = "Box art in list";
+#if FRENS_GFX_MENU
+                value = working.lcd.menuHideArt ? "OFF" : "ON";
+#endif
                 break;
             }
              case MenuSettingsIndex::MOPT_ENTER_BOOTSEL_MODE:
@@ -5993,7 +6029,7 @@ int showSettingsMenu(bool calledFromGame)
                 continue;
             }
 #endif
-            snprintf(line, sizeof(line), "%s%s%s", label, (optIndex == MOPT_EXIT_GAME || optIndex == MOPT_SAVE_RESTORE_STATE || optIndex == MOPT_ENTER_BOOTSEL_MODE || optIndex == MOPT_REBOOT_TO_LOADER || optIndex == MOPT_RESET_GAME || optIndex == MOPT_CONTROLLER_TEST || optIndex == MOPT_RECENT_GAMES || optIndex == MOPT_USB_DRIVE_MODE) ? "" : ": ", value);
+            snprintf(line, sizeof(line), "%s%s%s", label, (optIndex == MOPT_EXIT_GAME || optIndex == MOPT_SAVE_RESTORE_STATE || optIndex == MOPT_REBOOT || optIndex == MOPT_ENTER_BOOTSEL_MODE || optIndex == MOPT_REBOOT_TO_LOADER || optIndex == MOPT_RESET_GAME || optIndex == MOPT_CONTROLLER_TEST || optIndex == MOPT_RECENT_GAMES || optIndex == MOPT_USB_DRIVE_MODE) ? "" : ": ", value);
             putText(0, row++, line, CBLACK, CWHITE);
         }
 #if FRENS_GFX_MENU
@@ -6079,6 +6115,7 @@ int showSettingsMenu(bool calledFromGame)
             int curOpt = visibleIndices[selectedOptionIndex];
             if (curOpt == MOPT_EXIT_GAME ||
                 curOpt == MOPT_SAVE_RESTORE_STATE ||
+                curOpt == MOPT_REBOOT ||
                 curOpt == MOPT_ENTER_BOOTSEL_MODE ||
                 curOpt == MOPT_REBOOT_TO_LOADER ||
                 curOpt == MOPT_RESET_GAME ||
@@ -6134,6 +6171,8 @@ int showSettingsMenu(bool calledFromGame)
                 if (helpOpt == MOPT_SCREENMODE)
                     d = "How the game picture fills the screen"; // the LCD's views, no scanlines
 #endif
+                if (rebootAsked)
+                    d = rebootWarning;
                 putText(0, helpRowScreen, d, CBLACK, CWHITE);
             }
         }
@@ -6213,6 +6252,8 @@ int showSettingsMenu(bool calledFromGame)
         if (pushed)
         {
             startFrames = frameCount; // reset idle counter
+            const bool rebootNow = rebootAsked || !calledFromGame;
+            rebootAsked = false;
             // detect SELECT + START
             if ((pad & SELECT) && (pad & START))
             {
@@ -6278,7 +6319,7 @@ int showSettingsMenu(bool calledFromGame)
                         firstVisibleOption = selectedOptionIndex - optionWindowSize + 1; // scroll down
                 }
             }
-            else if (pad & LEFT || pad & RIGHT || ((pad & A) && (optIndex == MOPT_EXIT_GAME || optIndex == MOPT_SAVE_RESTORE_STATE || optIndex == MOPT_ENTER_BOOTSEL_MODE || optIndex == MOPT_REBOOT_TO_LOADER || optIndex == MOPT_RESET_GAME || optIndex == MOPT_FDS_DISK_SWAP || optIndex == MOPT_CASSETTE || optIndex == MOPT_DISK || optIndex == MOPT_CONTROLLER_TEST || optIndex == MOPT_RECENT_GAMES || optIndex == MOPT_USB_DRIVE_MODE || optIndex == MOPT_DATE_TIME)))
+            else if (pad & LEFT || pad & RIGHT || ((pad & A) && (optIndex == MOPT_EXIT_GAME || optIndex == MOPT_SAVE_RESTORE_STATE || optIndex == MOPT_REBOOT || optIndex == MOPT_ENTER_BOOTSEL_MODE || optIndex == MOPT_REBOOT_TO_LOADER || optIndex == MOPT_RESET_GAME || optIndex == MOPT_FDS_DISK_SWAP || optIndex == MOPT_CASSETTE || optIndex == MOPT_DISK || optIndex == MOPT_CONTROLLER_TEST || optIndex == MOPT_RECENT_GAMES || optIndex == MOPT_USB_DRIVE_MODE || optIndex == MOPT_DATE_TIME)))
             {
                 // LEFT/RIGHT on the action row cycles sub-selection
                 if (onActionRow && (pad & (LEFT | RIGHT)))
@@ -6290,6 +6331,12 @@ int showSettingsMenu(bool calledFromGame)
                 }
                 else if (optIndex != -1)
                 {
+                    if (optIndex == MOPT_REBOOT && pad & A)
+                    {
+                        if (rebootNow)
+                            Frens::reboot(); // does not return
+                        rebootAsked = true;
+                    }
                      if (optIndex == MOPT_ENTER_BOOTSEL_MODE && pad & A)
                     {
                        reset_usb_boot(0, 0);
@@ -6322,6 +6369,11 @@ int showSettingsMenu(bool calledFromGame)
                         }
                         break;
                     }
+#if FRENS_GFX_MENU
+                    case MOPT_BOX_ART:
+                        working.lcd.menuHideArt = !working.lcd.menuHideArt;
+                        break;
+#endif
                     case MOPT_CONTROLLER_TEST:
                     {
                         // LEFT/RIGHT also reach this case via the OR-list above;
@@ -6967,8 +7019,18 @@ static void __attribute__((noinline)) browserFrame(Frens::RomLister &romlister)
                  Frens::isPsramEnabled() ? 'P' : 'F', (int)(maxRomSize / 1024), WIIPAD_IS_CONNECTED() ? "W" : "",
                  EXT_AUDIO_IS_ENABLED ? (USE_PICO_EXTRAS_I2S ? "E" : "L") : "");
     getVersionString(look.version, sizeof(look.version));
+    look.wide = settings.lcd.menuHideArt;
 
     MenuBrowser::frame(romlister.GetEntries(), count, settings.firstVisibleRowINDEX, selected, look);
+}
+#endif
+
+#if FRENS_GFX_MENU
+static void __attribute__((noinline)) openBrowser(int crcOffset)
+{
+    MenuGfx::Splash page = {};
+    splashPage(page); // for its link to the metadata pack
+    MenuBrowser::open(FrensSettings::getEmulatorTypeString(), crcOffset, isArtWorkEnabled(), page.metadata);
 }
 #endif
 
@@ -7745,7 +7807,7 @@ void menu(const char *title, char *errorMessage, bool isFatal, bool showSplash, 
     if (Frens::Video::fbActive())
     {
         f_getcwd(settings.currentDir, FF_MAX_LFN); // the root, when the folder is gone
-        MenuBrowser::open(FrensSettings::getEmulatorTypeString(), crcOffset, isArtWorkEnabled());
+        openBrowser(crcOffset);
     }
 #endif
     backToRoms(romlister);
@@ -8064,7 +8126,8 @@ void menu(const char *title, char *errorMessage, bool isFatal, bool showSplash, 
                     // reload rom list to apply possible changes
                     romlister.list(settings.currentDir);
 #if FRENS_GFX_MENU
-                    MenuBrowser::forget();
+                    s_artworkCheckedFor = FrensSettings::emulators::MULTI; // a PC may have put a pack on the card
+                    MenuBrowser::forget(isArtWorkEnabled());
 #endif
                 }
                 if (settingsResult == 2)

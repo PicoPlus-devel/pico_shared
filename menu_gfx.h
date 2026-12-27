@@ -134,6 +134,15 @@ namespace MenuGfx
         void *context;
     };
 
+    // A QR code, made with tools/mkqr.py: size x size modules, a row in (size + 7) / 8 bytes, the
+    // left module in the highest bit, 1 = dark
+    struct Code
+    {
+        uint8_t size;
+        const uint8_t *bits;
+    };
+    constexpr int CODE_MAX = 41; // version 6: 2 pixels a module, with the white edge of 4 modules
+
     // The game on the right of the browser and on the info screen
     struct Game
     {
@@ -157,6 +166,7 @@ namespace MenuGfx
         int rating;          // 0-10, -1: none
         int sizeKB;
         int artWidth, artHeight; // 0: no picture. Its pixels are not drawn here, see artAt().
+        const Code *code;    // drawn in place of the box art: where to get the metadata pack
     };
 
     enum Parts : uint8_t
@@ -168,6 +178,7 @@ namespace MenuGfx
         FOOTER = 16,
         ALL = HEADER | LIST | CARD | FOOTER
     };
+    void browserWide(bool wide); // the list over the full width, without the game beside it
     int browserRows(); // entries on a page
     int browserNameWidth();
     void drawBrowser(const Browser &b, const Game &g, uint8_t parts);
@@ -324,6 +335,7 @@ namespace MenuGfx
         int creditCount;
         const char *link;
         const char *version;
+        const Code *metadata; // link to the metadata pack, for the rom browser; nullptr: none
     };
     void drawSplash(const Splash &s);
 }

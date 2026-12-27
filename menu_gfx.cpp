@@ -625,6 +625,24 @@ namespace MenuGfx
         }
     }
 
+    // In place of the box art: the QR code, on white in every theme, for a phone to read
+    static void codeCard(const Code &code, int x, int top)
+    {
+        const int side = 2 * code.size + 16, cx = x + ART_W / 2, left = cx - side / 2, at = top + 24;
+        frame(x + 2, top, x + ART_W - 2, ART_H, 3, s_ink[LINE], s_ink[PANEL]);
+        textCentre(x + 4, top + 9, x + ART_W - 4, "No metadata", s_ink[TEXT]);
+        textCentre(x + 4, at + side + 7, x + ART_W - 4, "Scan to get the", s_ink[SOFT]);
+        textCentre(x + 4, at + side + 17, x + ART_W - 4, "box art pack", s_ink[SOFT]);
+        rect(left, at, left + side, side, FRENS_RGB(255, 255, 255));
+        const int row = (s_y - at - 8) >> 1;
+        if (row < 0 || row >= code.size)
+            return;
+        const uint8_t *bits = code.bits + row * ((code.size + 7) / 8);
+        for (int i = 0; i < code.size; i++)
+            if (bits[i / 8] >> (7 - i % 8) & 1)
+                fill(left + 8 + 2 * i, left + 10 + 2 * i, FRENS_RGB(0, 0, 0));
+    }
+
     static void drawCard(const Game &g, bool infoScreen)
     {
         const int x = cardX(infoScreen), top = cardArtTop(), x1 = x + ART_W;
@@ -654,7 +672,9 @@ namespace MenuGfx
                 textClip(x, fact, g.title + nameAt[0], nameLen[0], s_ink[TEXT], x, x1);
             if (nameLines > 1)
                 text(x, fact + 10, x1, g.title + nameAt[1], s_ink[TEXT]);
-            if (!art)
+            if (g.code)
+                codeCard(*g.code, x, top);
+            else if (!art)
                 placeholder(g, x, top);
             else
                 rect(ax - 1, ay - 1, ax + g.artWidth + 1, g.artHeight + 2, s_ink[LINE]);
@@ -681,9 +701,11 @@ namespace MenuGfx
 
     constexpr int ROW_H = 12;
     static int listTop() { return bodyTop() + 3; }
-    static int listRight() { return cardX(false) - 9; }
+    static bool s_wide;
+    static int listRight() { return (s_wide ? WIDTH - s_mx : cardX(false)) - 9; }
     constexpr int NAME_X = 18;
 
+    void browserWide(bool wide) { s_wide = wide; }
     int browserRows() { return (footerTop() - listTop()) / ROW_H; }
     int browserNameWidth() { return listRight() - 4 - (s_mx + 3 + NAME_X); }
 
@@ -737,13 +759,14 @@ namespace MenuGfx
                 if (s_y < listTop() || s_y >= end)
                     copyLine(0, x1 + 1, Paint::OPAQUE);
                 scrollBar(x1 + 2, listTop(), rows * ROW_H, b.first, rows, b.count, s_ink[SOFT], s_ink[PANEL]);
-                copyLine(x1 + 1, cardX(false) - 3, Paint::OPAQUE);
-                copyLine(WIDTH - s_mx - CARD_W + ART_W, WIDTH, Paint::OPAQUE);
+                copyLine(x1 + 1, s_wide ? WIDTH : cardX(false) - 3, Paint::OPAQUE);
+                if (!s_wide)
+                    copyLine(WIDTH - s_mx - CARD_W + ART_W, WIDTH, Paint::OPAQUE);
             }
         }
         else if ((parts & SELECTED) && b.selected >= b.first && b.selected < b.first + rows)
             drawListRow(b, b.selected - b.first);
-        if (parts & CARD)
+        if ((parts & CARD) && !s_wide)
             drawCard(g, false);
         if (parts & FOOTER)
             drawFooter(b.keys, b.status, b.version);

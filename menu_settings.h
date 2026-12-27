@@ -51,6 +51,8 @@ enum MenuSettingsIndex {
     MOPT_DISABLE_PSRAM,   // Testing aid: run as a board without PSRAM. Reboots to apply; 2 offers it in-game as well, see menu.cpp
     MOPT_DATE_TIME,       // Set the real-time clock (FRENS_RTC boards with the chip fitted). Rom browser only, see menu.cpp
     MOPT_TEAR_FREE,       // LCD (FRENS_LCD) only: tear-free display for apps that present their frames (display_sync.h). Listed under Screen Mode, see menu.cpp
+    MOPT_REBOOT,          // Restart the board. Before Enter BOOTSEL Mode, always shown but not beside MOPT_REBOOT_TO_LOADER, see menu.cpp; -1 hides it
+    MOPT_BOX_ART,         // Graphical menu, rom browser only: box art beside the list or the list alone, see menu.cpp
 #if LCD_ST7789
     MOPT_LCD_INVERT,      // ST7789 LCD only: invert the colors (/lcd.txt). Always shown, under Screen Mode, see menu.cpp.
                           // Only in these builds, so MOPT_COUNT and the tables sized by it stay as they are elsewhere.
@@ -102,6 +104,8 @@ const char* const g_settings_descriptions[MOPT_COUNT] = {
     [MOPT_DISABLE_PSRAM]             = "Test: run without PSRAM (reboots)",
     [MOPT_DATE_TIME]                 = "Set the date and time of the clock",
     [MOPT_TEAR_FREE]                 = "On: no tearing, but games can run slower",
+    [MOPT_REBOOT]                    = "Restart the board",
+    [MOPT_BOX_ART]                   = "Off: the list uses the full width",
 #if LCD_ST7789
     [MOPT_LCD_INVERT]                = "On when the colors look like a negative",
 #endif
