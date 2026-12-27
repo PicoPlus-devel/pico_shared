@@ -340,10 +340,10 @@ namespace MenuBrowser
         S->game.artWidth = S->game.artHeight = 0;
         S->step = Step::IDLE;
         if (openFile(path) && read(size, sizeof(size), got) && got == sizeof(size) && size[0] > 0 && size[0] <= ART_MAX_W &&
-            size[1] > 0 && size[1] <= ART_MAX_H && f_size(&S->fil) >= 4 + (FSIZE_t)size[0] * size[1] * sizeof(frens_pixel_t))
+            size[1] > 0 && f_size(&S->fil) >= 4 + (FSIZE_t)size[0] * size[1] * sizeof(frens_pixel_t))
         {
             S->game.artWidth = size[0];
-            S->game.artHeight = size[1];
+            S->game.artHeight = size[1] < ART_MAX_H ? size[1] : ART_MAX_H; // some are a row too high
             S->artRow = 0;
             S->step = Step::ART;
         }
