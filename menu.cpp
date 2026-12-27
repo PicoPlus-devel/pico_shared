@@ -36,6 +36,7 @@
 #if FRENS_GFX_MENU
 #include "menu_browser.h"
 #include "introtune.h"
+#include "menuclick.h"
 #endif
 const int8_t *g_settings_visibility;
 const uint8_t *g_available_screen_modes;
@@ -492,6 +493,10 @@ static bool isArtWorkEnabled()
     return artworkEnabled;
 }
 
+#if FRENS_GFX_MENU
+static void gfxPumpClicks();
+static void gfxClick(int buttons);
+#endif
 int Menu_LoadFrame()
 {
     //Frens::waitForVSync();
@@ -526,6 +531,9 @@ int Menu_LoadFrame()
     // play audio stream if active and not paused
     wavplayer::pump(wavplayer::sample_rate() / 60);
     volumetune::pump(); // the Volume tune, while the settings menu has Volume selected
+#if FRENS_GFX_MENU
+    gfxPumpClicks();
+#endif
     return count;
 }
 
@@ -646,6 +654,11 @@ void RomSelect_PadState(DWORD *pdwPad1, bool ignorepushed = false)
         {
             resetScreenSaver = true;
         }
+#if FRENS_GFX_MENU
+        // A caller that ignores `pushed` gets a held button every frame: one click for that
+        if (const int fresh = v & ~prevButtons; fresh || (v && !pushed))
+            gfxClick(fresh ? fresh : v);
+#endif
     }
     prevButtons = p1;
 }
@@ -2309,9 +2322,23 @@ void DisplayFatalError(char *error)
 }
 
 #if FRENS_GFX_MENU
-// The tune goes where a game's sound goes. Without a tune: silence
+static menuclick::Click s_click;
+static bool s_splashSound = false; // the splash screen hands over the sound itself
+static int8_t s_clicksPreview = -1; // the settings menu: the choice before it is saved, or -1
+
+// What HDMI gets as silence: noise of at most 2 of 32768, which cannot be heard. Speakers behind
+// a TV (optical) can mute themselves on pure zeros, and wake up too late for a click of 6 ms.
+static inline __attribute__((always_inline)) int gfxQuiet()
+{
+    static uint16_t lfsr = 1;
+    lfsr = lfsr >> 1 ^ (-(lfsr & 1) & 0xB400);
+    return lfsr % 5 - 2;
+}
+
+// The tune goes where a game's sound goes. Without a tune: a click, or silence
 static void gfxPlayTune(introtune::Tune *tune)
 {
+    const auto next = [tune]() __attribute__((always_inline)) -> int16_t { return tune ? tune->nextSample() : s_click.nextSample(); };
     if (!settings.flags.audioEnabled)
         return;
 #if EXT_AUDIO_IS_ENABLED
@@ -2324,7 +2351,7 @@ static void gfxPlayTune(introtune::Tune *tune)
 #endif
         for (n = n < 2048 ? n : 2048; n > 0; n--)
         {
-            const int16_t s = tune ? tune->nextSample() : 0;
+            const int16_t s = next();
             EXT_AUDIO_ENQUEUE_SAMPLE(s, s);
         }
         return;
@@ -2336,14 +2363,60 @@ static void gfxPlayTune(introtune::Tune *tune)
     // to just below the level where that starts, as volumetune.cpp does.
     for (int n = (int)(PWM_AUDIO_RING_FRAMES * 3 / 4 - 32) - (int)pwm_audio_queued_frames(); n > 0; n--)
     {
-        const int16_t s = tune ? tune->nextSample() : 0;
+        const int16_t s = next();
         pwm_audio_push(s, s);
     }
     return;
 #endif
     Frens::Video::audioWrite(Frens::Video::audioFreeSamples(),
-                             [&](int &l, int &r) __attribute__((always_inline)) { l = r = tune ? tune->nextSample() : 0; });
+                             [&](int &l, int &r) __attribute__((always_inline)) { l = r = tune || !s_click.done() ? next() : gfxQuiet(); });
 }
+
+static bool gfxClicksOn()
+{
+    return (s_clicksPreview < 0 ? settings.lcd.menuClicks : s_clicksPreview) && !s_splashSound && !wavplayer::isPlaying() && !volumetune::active();
+}
+
+// Once per menu frame (Menu_LoadFrame). Silence between the clicks, as real samples: a TV can
+// miss the start of a sound that comes out of nothing.
+static void gfxPumpClicks()
+{
+    if (gfxClicksOn())
+        gfxPlayTune(nullptr);
+}
+
+static void gfxClick(int buttons)
+{
+    if (!gfxClicksOn())
+        return;
+    const bool direction = buttons & (UP | DOWN | LEFT | RIGHT);
+    s_click.start(direction);
+#if !USE_SPI_AUDIO // which takes a fixed number of samples per frame
+    // The other buttons can open a folder or start a game, which keeps the next frame waiting:
+    // the click is handed over first, as the output plays what it holds. 6 ms, or no output.
+    const absolute_time_t until = make_timeout_time_ms(10);
+    while (!direction && !s_click.done() && !time_reached(until))
+    {
+        gfxPlayTune(nullptr);
+        sleep_us(500);
+    }
+#endif
+}
+
+// A game goes on with an empty sound buffer, as it left it: what the menu put in it is played
+// first, at most 35 ms. Otherwise the game would run with a full one and lose samples.
+struct GfxSoundDrain
+{
+    const bool inGame;
+    ~GfxSoundDrain()
+    {
+        const bool fed = gfxClicksOn();
+        s_clicksPreview = -1;
+        s_click = {};
+        if (inGame && fed)
+            sleep_ms(40);
+    }
+};
 
 // TinyUSB waits with this when it finds a controller, up to 450 ms at a time and from tuh_task(),
 // so nothing else runs. The sound output holds a few hundredths of a second: without the tune
@@ -2379,16 +2452,19 @@ static void gfxSplashScreen()
     MenuGfx::drawSplash(page);
     s_gfxClear = true;
     introtune::Tune tune;
+    const bool tuneOn = !settings.lcd.menuNoTune;
+    s_splashSound = tuneOn;
     bool playing = false;
     DWORD pad = 0;
     for (int frames = 0; frames < 1000 && !pad; frames++)
     {
         Menu_LoadFrame();
-        playing = playing || Frens::videoRunningUs() >= INTRO_TUNE_US;
+        playing = tuneOn && (playing || Frens::videoRunningUs() >= INTRO_TUNE_US);
         s_tuneNow = playing ? &tune : nullptr;
         // Silence until then, as real samples: the silence the HSTX driver sends by itself has no
         // channel status, and a strict TV may keep its sound off until it gets that.
-        gfxPlayTune(playing ? &tune : nullptr);
+        if (tuneOn)
+            gfxPlayTune(playing ? &tune : nullptr);
         RomSelect_PadState(&pad);
     }
     // Cut short by a button: a quick fade, before the rom list keeps the CPU busy
@@ -2399,6 +2475,7 @@ static void gfxSplashScreen()
         gfxPlayTune(&tune);
     }
     s_tuneNow = nullptr;
+    s_splashSound = false;
 }
 #endif
 
@@ -3438,6 +3515,9 @@ bool showSaveStateMenu(int (*savestatefunc)(const char *path), int (*loadstatefu
     bool saveStateLoadedOK = true;
     uint8_t saveslots[MAXSAVESTATESLOTS]{};
     char tmppath[40]; // /SAVESTATES/NES/XXXXXXXX/slot1.sta
+#if FRENS_GFX_MENU
+    GfxSoundDrain soundDrain{true};
+#endif
     int margintop = 0;
     int marginbottom = 0;
 #if ENABLE_VU_METER
@@ -5019,6 +5099,8 @@ static int settingGroup(int option)
         return 5;
     case MOPT_FONT_COLOR: // the theme, here
     case MOPT_BOX_ART:
+    case MOPT_MENU_TUNE:
+    case MOPT_MENU_CLICKS:
     case MOPT_MENU_OVERSCAN:
         return 6;
     case MOPT_OVERCLOCK:
@@ -5162,6 +5244,9 @@ int showSettingsMenu(bool calledFromGame)
     {
         ~VolumeTuneStop() { volumetune::stop(); }
     } volumeTuneStop;
+#if FRENS_GFX_MENU
+    GfxSoundDrain soundDrain{calledFromGame};
+#endif
     // Re-seed the FDS preview from the live current side on every menu
     // open. The render switch fills it in on first draw.
     s_fdsPendingChoice = -1;
@@ -5345,6 +5430,7 @@ int showSettingsMenu(bool calledFromGame)
         if (i == MOPT_CONTROLLER_TEST) continue;
         if (i == MOPT_REBOOT) continue;
         if (i == MOPT_BOX_ART) continue;        // listed with the menu colors, below
+        if (i == MOPT_MENU_TUNE || i == MOPT_MENU_CLICKS) continue; // the same
         if (i == MOPT_SYSTEM_INFO) continue;    // listed in the fixed tail, below
         if (i == MOPT_ENTER_BOOTSEL_MODE) continue;
         if (i == MOPT_USB_DRIVE_MODE) continue;
@@ -5376,6 +5462,11 @@ int showSettingsMenu(bool calledFromGame)
         if (i == MOPT_FONT_BACK_COLOR && graphic && !calledFromGame)
         {
             visibleIndices[visibleCount++] = MOPT_BOX_ART;
+            visibleIndices[visibleCount++] = MOPT_MENU_TUNE;
+        }
+        if (i == MOPT_FONT_BACK_COLOR && graphic)
+        {
+            visibleIndices[visibleCount++] = MOPT_MENU_CLICKS;
         }
 #endif
         // Overscan in menu goes right after the menu colors: it is appended at the end
@@ -5661,6 +5752,16 @@ int showSettingsMenu(bool calledFromGame)
 #endif
                 break;
             }
+#if FRENS_GFX_MENU
+            case MenuSettingsIndex::MOPT_MENU_TUNE:
+                label = "Startup tune";
+                value = working.lcd.menuNoTune ? "OFF" : "ON";
+                break;
+            case MenuSettingsIndex::MOPT_MENU_CLICKS:
+                label = "Button clicks";
+                value = working.lcd.menuClicks ? "ON" : "OFF";
+                break;
+#endif
              case MenuSettingsIndex::MOPT_ENTER_BOOTSEL_MODE:
             {
 
@@ -6370,6 +6471,9 @@ int showSettingsMenu(bool calledFromGame)
         // The Volume tune plays while Volume is selected, so each step can be heard.
         volumetune::select(optIndex == MOPT_VOLUME_CONTROL);
 #endif
+#if FRENS_GFX_MENU
+        s_clicksPreview = working.lcd.menuClicks; // heard at once, as the theme is seen at once
+#endif
         if (pushed)
         {
             startFrames = frameCount; // reset idle counter
@@ -6493,6 +6597,14 @@ int showSettingsMenu(bool calledFromGame)
 #if FRENS_GFX_MENU
                     case MOPT_BOX_ART:
                         working.lcd.menuHideArt = !working.lcd.menuHideArt;
+                        break;
+                    case MOPT_MENU_TUNE:
+                        working.lcd.menuNoTune = !working.lcd.menuNoTune;
+                        break;
+                    case MOPT_MENU_CLICKS:
+                        working.lcd.menuClicks = !working.lcd.menuClicks;
+                        s_clicksPreview = working.lcd.menuClicks;
+                        gfxClick(pad); // an example of what was switched on
                         break;
 #endif
 #if FRENS_GFX_MENU

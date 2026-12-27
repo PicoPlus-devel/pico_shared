@@ -53,6 +53,8 @@ enum MenuSettingsIndex {
     MOPT_TEAR_FREE,       // LCD (FRENS_LCD) only: tear-free display for apps that present their frames (display_sync.h). Listed under Screen Mode, see menu.cpp
     MOPT_REBOOT,          // Restart the board. The last option, always shown but not beside MOPT_REBOOT_TO_LOADER, see menu.cpp; -1 hides it
     MOPT_BOX_ART,         // Graphical menu, rom browser only: box art beside the list or the list alone, see menu.cpp
+    MOPT_MENU_TUNE,       // Graphical menu, rom browser only: the tune with the splash screen, see menu.cpp
+    MOPT_MENU_CLICKS,     // Graphical menu: a click when a button is pressed, see menu.cpp
     MOPT_SYSTEM_INFO,     // Graphical menu: version and memory. Always shown, before Date & time, see menu.cpp; -1 hides it
 #if LCD_ST7789
     MOPT_LCD_INVERT,      // ST7789 LCD only: invert the colors (/lcd.txt). Always shown, under Screen Mode, see menu.cpp.
@@ -107,6 +109,8 @@ const char* const g_settings_descriptions[MOPT_COUNT] = {
     [MOPT_TEAR_FREE]                 = "On: no tearing, but games can run slower",
     [MOPT_REBOOT]                    = "Restart the board",
     [MOPT_BOX_ART]                   = "Off: the list uses the full width",
+    [MOPT_MENU_TUNE]                 = "Plays with the splash screen",
+    [MOPT_MENU_CLICKS]               = "A click when a button is pressed",
     [MOPT_SYSTEM_INFO]               = "Version, SD card, flash and PSRAM",
 #if LCD_ST7789
     [MOPT_LCD_INVERT]                = "On when the colors look like a negative",
