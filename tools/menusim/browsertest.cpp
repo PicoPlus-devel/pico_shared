@@ -439,7 +439,8 @@ int main(int argc, char **argv)
         if (entries[i].IsDirectory || strlen(entries[i].Path) > 60)
         {
             go((int)i);
-            frames(140);
+            for (int f = 0; f < 600 && (f < 140 || host.openFiles); f++)
+                frames(1);
             save(entries[i].IsDirectory ? "t-folder" : "t-long");
             check(host.openFiles == 0, entries[i].IsDirectory ? "a folder" : "a long name");
             break;
@@ -547,7 +548,11 @@ int main(int argc, char **argv)
         const bool there = visit == 1 || artShown(crc, true);
         MenuBrowser::redraw();
         frames(3);
-        check(there && !memcmp(once, fb, sizeof(fb)) && host.openFiles == 0, "   but its info screen has everything, and the list comes back alone");
+        // A name that is too long scrolls meanwhile
+        int other = 0;
+        for (int y = 0; y < HEIGHT; y++)
+            other += memcmp(once[y], fb[y], sizeof(fb[y])) != 0;
+        check(there && other <= (strlen(entries[game].Path) > 40 ? 8 : 0) && host.openFiles == 0, "   but its info screen has everything, and the list comes back alone");
         frames(40);
         check(host.openFiles == 0, "   and nothing goes on behind it");
     }

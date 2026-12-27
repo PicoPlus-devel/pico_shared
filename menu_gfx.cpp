@@ -698,7 +698,12 @@ namespace MenuGfx
         // The size of a cue sheet is not known
         const bool players = g.players && g.players[0];
         if (g.sizeKB && players)
+        {
             snprintf(last, sizeof(last), "%sP %s", g.players, size);
+            // No room for both beside the stars: without the size, not half of it
+            if (g.rating >= 0 && textWidth(last) > ART_W - 61)
+                snprintf(last, sizeof(last), "%sP", g.players);
+        }
         else if (g.sizeKB)
             snprintf(last, sizeof(last), "%s", size);
         else if (players)
