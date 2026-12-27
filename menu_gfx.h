@@ -311,7 +311,8 @@ namespace MenuGfx
         const char *lines[8]; // each is broken into more lines when it has to
         int count;
         bool warn;
-        const char *keys; // nullptr: none
+        const char *keys;  // nullptr: none
+        const char *entry; // what is being typed, under the lines; nullptr: none
     };
     void messageBox(const Message &m, int &x0, int &y0, int &x1, int &y1);
     void drawMessage(const Message &m, Paint paint);
@@ -349,7 +350,7 @@ namespace MenuGfx
         int creditCount;
         const char *link;
         const char *version;
-        const Code *metadata; // link to the metadata pack, for the rom browser; nullptr: none
+        const Code *metadata; // link to the metadata pack, for the rom browser; nullptr: there is no pack, so no box art either
         const Code *repo;     // link to the page on GitHub, for System info; nullptr: none. At most 29 modules
     };
     void drawSplash(const Splash &s);

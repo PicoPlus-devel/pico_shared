@@ -1055,7 +1055,7 @@ namespace MenuGfx
 
     static void messageBox(const Message &m, const Wrapped &w, int &x0, int &y0, int &x1, int &y1)
     {
-        const int h = 12 + (m.title ? 24 : 0) + w.count * MSG_ROW + (m.keys ? 18 : 0) + 8;
+        const int h = 12 + (m.title ? 24 : 0) + w.count * MSG_ROW + (m.entry ? 22 : 0) + (m.keys ? 18 : 0) + 8;
         x0 = (WIDTH - MSG_W) / 2;
         x1 = x0 + MSG_W;
         y0 = (HEIGHT - h) / 2;
@@ -1102,6 +1102,13 @@ namespace MenuGfx
                 const char *s = m.lines[w.line[i]] + w.start[i];
                 const int x = x0 + (MSG_W - textWidth(s, w.len[i])) / 2;
                 textClip(x, top, s, w.len[i], w.line[i] || m.title ? ink[SOFT] : m.warn ? ink[WARN] : ink[TEXT], x0 + 4, x1 - 4);
+            }
+            const int entry = body + w.count * MSG_ROW + 3;
+            if (m.entry && inRow(entry, 14))
+            {
+                rect(x0 + 8, entry, x1 - 8, 14, ink[ACCENT]);
+                if (inRow(entry + 3, FONT_CHAR_HEIGHT))
+                    textClip(x0 + 13, entry + 3, m.entry, -1, ink[ON_ACCENT], x0 + 8, x1 - 8);
             }
             keyLine(x0 + (MSG_W - keysW) / 2, y1 - 17, x1 - 4, m.keys, ink[STAR], ink[TEXT]);
             copyLine(x0, x1, paint);

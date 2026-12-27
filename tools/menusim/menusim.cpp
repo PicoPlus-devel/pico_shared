@@ -271,6 +271,14 @@ int main(int argc, char **argv)
     drawBrowser(b, game, ALL);
     drawArt(game, art, false);
     save("browser-overscan");
+    // Without the box art beside it, as with an emulator that has no metadata pack
+    begin(fbLine, 0, 0, 0);
+    browserWide(true);
+    b.keys = "A Play  B Back  SELECT Settings";
+    b.first = std::max(0, std::min(selected - 6, b.count - browserRows()));
+    drawBrowser(b, game, ALL);
+    save("browser-wide");
+    browserWide(false);
     begin(fbLine, 0, 0, 0);
     if (info.lines > infoRows())
     {

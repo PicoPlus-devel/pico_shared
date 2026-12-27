@@ -1377,13 +1377,23 @@ bool showTextEntry(const char *prompt, char *buf, size_t bufsize)
         field[i++] = '['; // caret
         field[i] = 0;
 
-        ClearScreen(settings.bgcolor);
-        int row = SCREEN_ROWS / 2 - 2;
-        putText(centerColClamped(strlen(prompt)), row, prompt, settings.fgcolor, settings.bgcolor);
-        row += 2;
-        putText(centerColClamped(strlen(field)), row, field, settings.bgcolor, settings.fgcolor);
-        row += 2;
-        putText(centerColClamped(24), row, "ENTER:Save__ESC:Cancel_", settings.fgcolor, settings.bgcolor);
+#if FRENS_GFX_MENU
+        if (Frens::Video::fbActive())
+        {
+            field[i - 1] = '_';
+            gfxMessage({nullptr, {prompt}, 1, false, "ENTER Save  ESC Cancel", field});
+        }
+        else
+#endif
+        {
+            ClearScreen(settings.bgcolor);
+            int row = SCREEN_ROWS / 2 - 2;
+            putText(centerColClamped(strlen(prompt)), row, prompt, settings.fgcolor, settings.bgcolor);
+            row += 2;
+            putText(centerColClamped(strlen(field)), row, field, settings.bgcolor, settings.fgcolor);
+            row += 2;
+            putText(centerColClamped(24), row, "ENTER:Save__ESC:Cancel_", settings.fgcolor, settings.bgcolor);
+        }
 
         drawAllLines(-1);
         Menu_LoadFrame();
@@ -4377,10 +4387,38 @@ static int showRecentGamesMenu(char *outPath, size_t outPathSize)
 // screenBuffer must already be allocated - every caller runs either inside the settings
 // menu or inside menuCassettePrompt(), and both of those own one.
 // -------------------------------------------------------------------------------------
+#if FRENS_GFX_MENU
+// The same on the panel of the settings. Out of line, as its callers have a large stack frame.
+static void __attribute__((noinline)) gfxPickList(const char *title, const char *const *items, int n, int sel, int &first)
+{
+    char heading[MAX_SCREEN_COLS], keys[24];
+    MenuGfx::Settings panel = {};
+
+    const size_t len = strlen(title);
+    snprintf(heading, sizeof(heading), "%.*s", (int)(len && title[len - 1] == ':' ? len - 1 : len), title);
+    getButtonLabels(buttonLabel1, buttonLabel2);
+    snprintf(keys, sizeof(keys), "%s Select  %s Cancel", buttonLabel1, buttonLabel2);
+    panel.title = heading;
+    panel.help = items[sel]; // the row may be too short for the whole name
+    panel.keys = keys;
+    panel.count = n;
+    panel.selected = sel;
+    panel.button = MenuGfx::NO_BUTTONS;
+    panel.rows = MenuGfx::settingsRows(panel);
+    panel.first = first = MenuGfx::scrollTo(first, sel, panel.rows, n, false);
+    gfxPanel(panel);
+    for (int i = 0; i < n; i++)
+        MenuGfx::drawSetting(panel, i, {MenuGfx::Setting::INFO, items[i], "", 0}, gfxPaint());
+}
+#endif
+
 static int menuPickFromList(const char *title, const char *const *items, int n, int sel)
 {
     if (n <= 0) return -1;
     if (sel < 0 || sel >= n) sel = 0;
+#if FRENS_GFX_MENU
+    int panelFirst = 0;
+#endif
 
     const int rows = SCREEN_ROWS - 9;
     DWORD pad;
@@ -4388,22 +4426,29 @@ static int menuPickFromList(const char *title, const char *const *items, int n, 
 
     while (true)
     {
-        ClearScreen(settings.bgcolor);
-        putText(centerColClamped(strlen(title)), 2, title, settings.fgcolor, settings.bgcolor);
-
-        // Keep the cursor on screen by scrolling the window, not the cursor.
-        int first = (sel >= rows) ? sel - rows + 1 : 0;
-        int row = 4;
-        for (int i = first; i < n && row < 4 + rows; i++, row++)
+#if FRENS_GFX_MENU
+        if (Frens::Video::fbActive())
+            gfxPickList(title, items, n, sel, panelFirst);
+        else
+#endif
         {
-            if (i == sel) putText(4, row, items[i], settings.bgcolor, settings.fgcolor);
-            else          putText(4, row, items[i], settings.fgcolor, settings.bgcolor);
-        }
+            ClearScreen(settings.bgcolor);
+            putText(centerColClamped(strlen(title)), 2, title, settings.fgcolor, settings.bgcolor);
 
-        getButtonLabels(buttonLabel1, buttonLabel2);
-        char help[MAX_SCREEN_COLS];
-        snprintf(help, sizeof(help), "%s:Select__%s:Cancel", buttonLabel1, buttonLabel2);
-        putText(centerColClamped(strlen(help)), SCREEN_ROWS - 3, help, settings.fgcolor, settings.bgcolor);
+            // Keep the cursor on screen by scrolling the window, not the cursor.
+            int first = (sel >= rows) ? sel - rows + 1 : 0;
+            int row = 4;
+            for (int i = first; i < n && row < 4 + rows; i++, row++)
+            {
+                if (i == sel) putText(4, row, items[i], settings.bgcolor, settings.fgcolor);
+                else          putText(4, row, items[i], settings.fgcolor, settings.bgcolor);
+            }
+
+            getButtonLabels(buttonLabel1, buttonLabel2);
+            char help[MAX_SCREEN_COLS];
+            snprintf(help, sizeof(help), "%s:Select__%s:Cancel", buttonLabel1, buttonLabel2);
+            putText(centerColClamped(strlen(help)), SCREEN_ROWS - 3, help, settings.fgcolor, settings.bgcolor);
+        }
 
         drawAllLines(-1);
         RomSelect_PadState(&pad);
@@ -4860,8 +4905,15 @@ __attribute__((noinline)) static void diskMenuOverlay(int drive)
 
         // 360K of empty sectors takes a moment to lay down on the card. Say so rather
         // than looking like a freeze.
-        ClearScreen(settings.bgcolor);
-        putText(centerColClamped(16), 10, "Creating disk...", settings.fgcolor, settings.bgcolor);
+#if FRENS_GFX_MENU
+        if (Frens::Video::fbActive())
+            gfxMessage({nullptr, {"Creating disk..."}, 1, false, nullptr});
+        else
+#endif
+        {
+            ClearScreen(settings.bgcolor);
+            putText(centerColClamped(16), 10, "Creating disk...", settings.fgcolor, settings.bgcolor);
+        }
         drawAllLines(-1);
         Menu_LoadFrame();
 
@@ -5015,6 +5067,9 @@ bool menuCassettePrompt(int wantRecord)
     menuApplyOverscan(settings.flags.menuOverscan);
     Frens::Video::marginsSuspend(margintop, marginbottom);
     scaleMode8_7_ = Frens::applyScreenMode(ScreenMode::NOSCANLINE_1_1);
+#if FRENS_GFX_MENU
+    gfxOverGame();
+#endif
 
     if (s_cassetteHooks->refresh) s_cassetteHooks->refresh();
 
@@ -5046,6 +5101,11 @@ bool menuCassettePrompt(int wantRecord)
         ok = cassettePickTape();
     }
 
+#if FRENS_GFX_MENU
+    if (Frens::Video::fbActive())
+        gfxBackToGame();
+    else
+#endif
     ClearScreen(CBLACK);
     waitForNoButtonPress();
     Frens::f_free((void *)screenBuffer);
@@ -5059,6 +5119,15 @@ bool menuCassettePrompt(int wantRecord)
 }
 
 #if FRENS_GFX_MENU
+// An application without a metadata pack has no box art to show, and no link to a pack: the list
+// then always has the full width.
+static bool __attribute__((noinline)) gfxArtOffered()
+{
+    MenuGfx::Splash page = {};
+    splashPage(page);
+    return page.metadata || isArtWorkEnabled();
+}
+
 // The panel of the settings shows the options in groups, each with a heading but the first
 static const char *const s_settingGroups[] = {"", "Display", "Sound", "Controls", "Disk System", "Emulator specific", "Menu", "System"};
 static int settingGroup(int option)
@@ -5088,7 +5157,6 @@ static int settingGroup(int option)
     case MOPT_RAPID_FIRE_ON_B:
     case MOPT_BUTTON_LAYOUT:
     case MOPT_GENESIS_PAD:
-    case MOPT_SERIAL_KEYBOARD:
         return 3;
     case MOPT_AUTO_INSERT_FDS_DISK_A:
     case MOPT_AUTO_SWAP_FDS_DISK:
@@ -5096,6 +5164,9 @@ static int settingGroup(int option)
     case MOPT_DMG_PALETTE:
     case MOPT_BORDER_MODE:
     case MOPT_FM_AUDIO:
+    case MOPT_CASSETTE:
+    case MOPT_DISK:
+    case MOPT_SERIAL_KEYBOARD:
         return 5;
     case MOPT_FONT_COLOR: // the theme, here
     case MOPT_BOX_ART:
@@ -5461,7 +5532,8 @@ int showSettingsMenu(bool calledFromGame)
         // Box art or the list alone, below the theme. In-game there is no list to see it in.
         if (i == MOPT_FONT_BACK_COLOR && graphic && !calledFromGame)
         {
-            visibleIndices[visibleCount++] = MOPT_BOX_ART;
+            if (gfxArtOffered())
+                visibleIndices[visibleCount++] = MOPT_BOX_ART;
             visibleIndices[visibleCount++] = MOPT_MENU_TUNE;
         }
         if (i == MOPT_FONT_BACK_COLOR && graphic)
@@ -7261,7 +7333,7 @@ static void __attribute__((noinline)) browserFrame(Frens::RomLister &romlister)
                  Frens::isPsramEnabled() ? 'P' : 'F', (int)(maxRomSize / 1024), WIIPAD_IS_CONNECTED() ? "W" : "",
                  EXT_AUDIO_IS_ENABLED ? (USE_PICO_EXTRAS_I2S ? "E" : "L") : "");
     getVersionString(look.version, sizeof(look.version));
-    look.wide = settings.lcd.menuHideArt;
+    look.wide = settings.lcd.menuHideArt || !gfxArtOffered();
 
     MenuBrowser::frame(romlister.GetEntries(), count, settings.firstVisibleRowINDEX, selected, look);
 }
