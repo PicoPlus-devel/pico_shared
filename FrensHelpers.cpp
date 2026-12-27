@@ -1630,7 +1630,7 @@ const char *storage_get_flash_manufacturer_name(uint8_t manufacturerId)
 #else
                 size_t bufsize = 128 * 1024;
 #endif
-                BYTE *buffer = (BYTE *)f_malloc(bufsize); // (BYTE *)InfoNes_GetPPURAM(&bufsize);
+                BYTE *buffer = nullptr;
                 auto ofs = ROM_FILE_ADDR - XIP_BASE;
                 printf("Writing rom %s to flash %x\n", selectedRom, ofs);
                 UINT totalBytes = 0;
@@ -1654,6 +1654,9 @@ const char *storage_get_flash_manufacturer_name(uint8_t manufacturerId)
                         // HSTX: a screen with a progress bar while it writes.
                         flashProgressBegin("Writing game to flash memory",
                                            GetfileNameFromFullPath(selectedRom));
+                        // Not before the video has started: that takes memory it keeps, which
+                        // would come after this block and split the free SRAM in two for good.
+                        buffer = (BYTE *)f_malloc(bufsize);
                         for (;;)
                         {
                             fr = f_read(&fil, buffer, bufsize, &bytesRead);
@@ -1739,7 +1742,8 @@ const char *storage_get_flash_manufacturer_name(uint8_t manufacturerId)
                 }
                 // Release the 128 KB block buffer before allocating the much
                 // smaller recent-list structures, so the two never overlap.
-                f_free(buffer);
+                if (buffer)
+                    f_free(buffer);
                 printf("Flashing done\n");
 
                 if (flashOK && rec)
