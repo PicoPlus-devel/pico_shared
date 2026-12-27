@@ -625,22 +625,29 @@ namespace MenuGfx
         }
     }
 
-    // In place of the box art: the QR code, on white in every theme, for a phone to read
-    static void codeCard(const Code &code, int x, int top)
+    // A QR code with its edge at x, top: on white in every theme, for a phone to read
+    static int codeSide(const Code &code) { return 2 * code.size + 16; }
+    static void codeRow(const Code &code, int x, int top)
     {
-        const int side = 2 * code.size + 16, cx = x + ART_W / 2, left = cx - side / 2, at = top + 24;
-        frame(x + 2, top, x + ART_W - 2, ART_H, 3, s_ink[LINE], s_ink[PANEL]);
-        textCentre(x + 4, top + 9, x + ART_W - 4, "No metadata", s_ink[TEXT]);
-        textCentre(x + 4, at + side + 7, x + ART_W - 4, "Scan to get the", s_ink[SOFT]);
-        textCentre(x + 4, at + side + 17, x + ART_W - 4, "box art pack", s_ink[SOFT]);
-        rect(left, at, left + side, side, FRENS_RGB(255, 255, 255));
-        const int row = (s_y - at - 8) >> 1;
-        if (row < 0 || row >= code.size)
+        const int side = codeSide(code), row = (s_y - top - 8) >> 1;
+        rect(x, top, x + side, side, FRENS_RGB(255, 255, 255));
+        if (s_y < top + 8 || row >= code.size)
             return;
         const uint8_t *bits = code.bits + row * ((code.size + 7) / 8);
         for (int i = 0; i < code.size; i++)
             if (bits[i / 8] >> (7 - i % 8) & 1)
-                fill(left + 8 + 2 * i, left + 10 + 2 * i, FRENS_RGB(0, 0, 0));
+                fill(x + 8 + 2 * i, x + 10 + 2 * i, FRENS_RGB(0, 0, 0));
+    }
+
+    // In place of the box art
+    static void codeCard(const Code &code, int x, int top)
+    {
+        const int side = codeSide(code), at = top + 24;
+        frame(x + 2, top, x + ART_W - 2, ART_H, 3, s_ink[LINE], s_ink[PANEL]);
+        textCentre(x + 4, top + 9, x + ART_W - 4, "No metadata", s_ink[TEXT]);
+        textCentre(x + 4, at + side + 7, x + ART_W - 4, "Scan to get the", s_ink[SOFT]);
+        textCentre(x + 4, at + side + 17, x + ART_W - 4, "box art pack", s_ink[SOFT]);
+        codeRow(code, x + ART_W / 2 - side / 2, at);
     }
 
     static void drawCard(const Game &g, bool infoScreen)
@@ -1339,6 +1346,49 @@ namespace MenuGfx
             rect(in0, y1 - 26, in1, 1, ink[LINE]);
             keyLine(in0, y1 - 21, in1, d.keys, ink[STAR], ink[paint == Paint::GLASS ? TEXT : SOFT]);
             keyLine(in0, y1 - 11, in1, second ? second + 1 : nullptr, ink[STAR], ink[paint == Paint::GLASS ? TEXT : SOFT]);
+            copyLine(x0, x1, paint);
+        }
+    }
+
+    void drawSystemInfo(const SystemInfo &s, Paint paint)
+    {
+        const frens_pixel_t *ink = paint == Paint::GLASS ? s_glassInk : s_ink;
+        const frens_pixel_t soft = ink[paint == Paint::GLASS ? TEXT : SOFT];
+        int x0, y0, x1, y1;
+        settingsBox(x0, y0, x1, y1);
+        const int body = y0 + SET_HEAD, in0 = x0 + 8, in1 = x1 - 8;
+        const int side = s.repo ? codeSide(*s.repo) : 0, left = in1 - side - 6;
+        uint16_t start[3];
+        uint8_t len[3];
+        const int boardLines = wrapText(s.board, left - in0, start, len, 3);
+        for (s_y = y0; s_y < y1; s_y++)
+        {
+            pageHead("System info", ink);
+            const char *const lines[] = {s.name, s.version, s.chip, s.config};
+            for (int i = 0; i < 4; i++)
+                text(in0, body + 6 + 12 * i, left, lines[i], i ? soft : ink[TEXT]);
+            for (int i = 0; i < boardLines; i++)
+                textClip(in0, body + 54 + 12 * i, s.board + start[i], len[i], soft, in0, left);
+            if (s.repo)
+            {
+                codeRow(*s.repo, in1 - side, body + 5);
+                textCentre(in1 - side, body + 8 + side, in1, "GitHub", soft);
+            }
+            rect(in0, body + 92, in1, 1, ink[LINE]);
+            for (int i = 0; i < 3; i++)
+            {
+                const SystemInfo::Memory &m = s.memory[i];
+                const int top = body + 97 + i * 24;
+                text(in0, top, in1, m.name, ink[STAR]);
+                textRight(in0, top, in1, m.text, soft);
+                if (m.permille < 0)
+                    continue;
+                frame(in0, top + 11, in1, 7, 2, ink[LINE], ink[BG]);
+                const int used = (in1 - in0 - 2) * m.permille / 1000;
+                rect(in0 + 1, top + 12, in0 + 1 + (used ? used : 1), 5, ink[ACCENT]);
+            }
+            rect(in0, y1 - 15, in1, 1, ink[LINE]);
+            keyLine(in0, y1 - 11, in1, s.keys, ink[STAR], soft);
             copyLine(x0, x1, paint);
         }
     }

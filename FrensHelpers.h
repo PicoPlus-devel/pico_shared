@@ -279,6 +279,16 @@ namespace Frens
     void f_free(void *pMem);
     void *f_realloc(void *pMem, const size_t newSize);
     uint GetAvailableMemory();
+#if FRENS_GFX_MENU
+    // Sizes in KB, for the System info screen
+    struct StorageInfo
+    {
+        uint32_t cardSize, cardFree;   // size 0: the card cannot be read
+        uint32_t flashSize, flashFree; // free: the room for a game, also when one is stored there
+        uint32_t psramSize, psramFree; // size 0: none, or switched off
+    };
+    void getStorageInfo(StorageInfo &info);
+#endif
     void dumpHeapStats(const char *tag);
     // Claims all heap RAM once so malloc never needs sbrk again (see FrensHelpers.cpp).
     // initAll() does it on every board, so an emulator does not need to call it.

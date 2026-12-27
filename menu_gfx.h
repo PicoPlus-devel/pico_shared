@@ -289,6 +289,20 @@ namespace MenuGfx
     };
     void drawDateTime(const DateTime &d, Paint paint);
 
+    struct SystemInfo
+    {
+        const char *name, *version, *chip;
+        const char *config, *board; // the board the program was built for
+        const Code *repo;           // link to its page on GitHub; nullptr: none
+        struct Memory
+        {
+            const char *name, *text;
+            int permille; // in use; below 0: no bar
+        } memory[3];
+        const char *keys;
+    };
+    void drawSystemInfo(const SystemInfo &s, Paint paint);
+
     // ---- messages -------------------------------------------------------------------------
 
     struct Message
@@ -336,6 +350,7 @@ namespace MenuGfx
         const char *link;
         const char *version;
         const Code *metadata; // link to the metadata pack, for the rom browser; nullptr: none
+        const Code *repo;     // link to the page on GitHub, for System info; nullptr: none. At most 29 modules
     };
     void drawSplash(const Splash &s);
 }

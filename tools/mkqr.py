@@ -1,16 +1,18 @@
 #!/usr/bin/env python3
 """Makes the QR code of a link for the graphical menu (MenuGfx::Code).
 
-usage: mkqr.py <link> <name> <out.h>      needs: pip install segno
+usage: mkqr.py <link> <name> <out.h> [largest size in modules, 41]      needs: pip install segno
 """
 import sys
 import segno
 
 CODE_MAX = 41  # MenuGfx::CODE_MAX: version 6
 
-if len(sys.argv) != 4:
+if len(sys.argv) not in (4, 5):
     sys.exit(__doc__)
-link, name, out = sys.argv[1:]
+link, name, out = sys.argv[1:4]
+if len(sys.argv) == 5:
+    CODE_MAX = min(CODE_MAX, int(sys.argv[4]))
 qr = segno.make(link, error="l", mode="byte", micro=False)
 for level in "mqh":  # the best error correction that still fits
     better = segno.make(link, error=level, mode="byte", micro=False, boost_error=False)

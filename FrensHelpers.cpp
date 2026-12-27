@@ -857,6 +857,31 @@ const char *storage_get_flash_manufacturer_name(uint8_t manufacturerId)
         snprintf(fstype, fstypeSize, "%s %sSPI %7.2fGB Free:%7.2fGB", base, fatfsUsesPioSpi ? "PIO " : "", totalSpace / 1024.0 / 1024.0, freeSpace / 1024.0 / 1024.0);
     }
 
+#if FRENS_GFX_MENU
+    void getStorageInfo(StorageInfo &info)
+    {
+        FATFS *card;
+        DWORD clusters;
+        info = {};
+        // FatFs keeps the count up to date once it is known, so this does not read the card again
+        if (f_getfree("", &clusters, &card) == FR_OK)
+        {
+            info.cardSize = (uint32_t)((uint64_t)(card->n_fatent - 2) * card->csize / 2);
+            info.cardFree = (uint32_t)((uint64_t)clusters * card->csize / 2);
+        }
+        // As initAll() does for a board without PSRAM: a game goes behind the program and FlashParams
+        const uint32_t flash = storage_get_flash_capacity();
+        const uint32_t used = FLASHPARAM_ADDRESS + FLASH_SECTOR_SIZE - XIP_BASE + FLASH_RESERVED_TOP;
+        info.flashSize = flash / 1024;
+        info.flashFree = flash > used ? (flash - used) / 1024 : 0;
+        if (isPsramEnabled())
+        {
+            info.psramSize = psramMemorySize / 1024;
+            info.psramFree = GetAvailableMemory() / 1024;
+        }
+    }
+#endif
+
     // Initialize the SD card
     bool initSDCard()
     {

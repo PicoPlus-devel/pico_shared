@@ -4336,6 +4336,113 @@ static int menuPickFromList(const char *title, const char *const *items, int n, 
     }
 }
 
+#if FRENS_GFX_MENU
+// 1.5 GB, 16 MB, 700 KB. In whole numbers: printing a float takes 900 bytes of SRAM.
+static const char *sizeText(char *out, size_t outSize, uint32_t kb, const char *what)
+{
+    const int shift = kb >= 1u << 20 ? 20 : kb >= 1u << 10 ? 10 : 0;
+    const unsigned tenths = (unsigned)(((uint64_t)kb * 10 + (shift ? 1u << (shift - 1) : 0)) >> shift);
+    const char *unit = shift == 20 ? "GB" : shift ? "MB" : "KB";
+    if (tenths % 10 && tenths < 1000)
+        snprintf(out, outSize, "%u.%u %s%s", tenths / 10, tenths % 10, unit, what);
+    else
+        snprintf(out, outSize, "%u %s%s", tenths / 10, unit, what);
+    return out;
+}
+
+// Version, SD card, flash and PSRAM. Out of line, as its caller has a large stack frame.
+// The board of a hardware configuration (BoardConfigs.cmake), as short as the info screen needs it
+static constexpr const char *boardName(int config)
+{
+    switch (config)
+    {
+    case 1: return "Pimoroni DV Demo Base";
+    case 2: return "Breadboard, PicoNES PCB";
+    case 5: return "Adafruit Metro RP2350";
+    case 6: return "RP2350-Zero with PCB";
+    case 7: return "Waveshare RP2350-PiZero";
+    case 8: return "Adafruit Fruit Jam";
+    case 9: return "Waveshare RP2350-USB-A";
+    case 10: return "Spotpear HDMI board";
+    case 12: return "Murmulator M1";
+    case 13: return "Murmulator M2";
+    case 14: return "Feather RP2350 with DAC";
+    case 15: return "Olimex RP2040-PICO-PC";
+    case 16: return "RP2350-PiZero with I2S";
+    case 17: return "Pico Computer 3";
+    case 18: return "RP2350-PiZero, Liu PCB";
+    case 19: return "Fruit Jam Touch Deck";
+    case 20: return "PicoPocket";
+    }
+    return "Board";
+}
+
+__attribute__((noinline)) static void showSystemInfo()
+{
+    struct Texts
+    {
+        char version[30], chip[32], config[16], keys[24], text[3][32];
+    } *t = (Texts *)Frens::f_malloc(sizeof(Texts));
+    if (!t)
+        return;
+    Frens::StorageInfo storage;
+    Frens::getStorageInfo(storage);
+    MenuGfx::Splash app = {};
+    splashPage(app);
+    MenuGfx::SystemInfo page = {};
+    page.name = app.title;
+    page.version = getVersionString(t->version, sizeof(t->version), true);
+#ifdef __riscv
+    const char *chip = "RISC-V"; // with the RP2350 it is too wide
+#else
+    const char *chip = "RP2350 Arm";
+#endif
+    snprintf(t->chip, sizeof(t->chip), "%s, %u MHz", chip, (unsigned)(clock_get_hz(clk_sys) / 1000000));
+    page.chip = t->chip;
+    page.board = boardName(HW_CONFIG);
+    snprintf(t->config, sizeof(t->config), "HW_CONFIG %d", HW_CONFIG);
+    page.config = t->config;
+    page.repo = app.repo;
+    const struct
+    {
+        const char *name;
+        uint32_t size, free;
+        const char *none;
+    } parts[3] = {{"SD card", storage.cardSize, storage.cardFree, "Cannot be read"},
+                  {"Flash", storage.flashSize, storage.flashFree, "Unknown"},
+                  {"PSRAM", storage.psramSize, storage.psramFree, Frens::isPsramDisabledBySetting() ? "Switched off" : "Not fitted"}};
+    for (int i = 0; i < 3; i++)
+    {
+        MenuGfx::SystemInfo::Memory &m = page.memory[i];
+        m = {parts[i].name, parts[i].none, -1};
+        if (!parts[i].size)
+            continue;
+        sizeText(t->text[i], sizeof(t->text[i]), parts[i].free, " free of ");
+        const size_t n = strlen(t->text[i]);
+        sizeText(t->text[i] + n, sizeof(t->text[i]) - n, parts[i].size, "");
+        m.text = t->text[i];
+        m.permille = (int)((uint64_t)(parts[i].size - parts[i].free) * 1000 / parts[i].size);
+    }
+    getButtonLabels(buttonLabel1, buttonLabel2);
+    snprintf(t->keys, sizeof(t->keys), "%s Back", buttonLabel2);
+    page.keys = t->keys;
+    DWORD pad;
+    waitForNoButtonPress();
+    do
+    {
+        int x0, y0, x1, y1;
+        MenuGfx::settingsBox(x0, y0, x1, y1);
+        gfxBox(x0, y0, x1, y1);
+        MenuGfx::drawSystemInfo(page, gfxPaint());
+        drawAllLines(-1);
+        RomSelect_PadState(&pad);
+        Menu_LoadFrame();
+    } while (!(pad & (A | B)));
+    waitForNoButtonPress();
+    Frens::f_free(t);
+}
+#endif
+
 #if FRENS_RTC
 #if FRENS_GFX_MENU
 static void __attribute__((noinline)) gfxDateTime(const struct tm &t, const int vals[5], int field)
@@ -4884,8 +4991,6 @@ static int settingGroup(int option)
     case MOPT_FPS_OVERLAY:
     case MOPT_FRAMESKIP:
     case MOPT_DISPLAY_MODE:
-    case MOPT_DMG_PALETTE:
-    case MOPT_BORDER_MODE:
     case MOPT_SPRITE_LIMIT:
     case MOPT_NES_PALETTE:
     case MOPT_TATE_MODE:
@@ -4908,6 +5013,8 @@ static int settingGroup(int option)
     case MOPT_AUTO_INSERT_FDS_DISK_A:
     case MOPT_AUTO_SWAP_FDS_DISK:
         return 4;
+    case MOPT_DMG_PALETTE:
+    case MOPT_BORDER_MODE:
     case MOPT_FM_AUDIO:
         return 5;
     case MOPT_FONT_COLOR: // the theme, here
@@ -4916,6 +5023,7 @@ static int settingGroup(int option)
         return 6;
     case MOPT_OVERCLOCK:
     case MOPT_DISABLE_PSRAM:
+    case MOPT_SYSTEM_INFO:
     case MOPT_DATE_TIME:
     case MOPT_CONTROLLER_TEST:
     case MOPT_REBOOT:
@@ -4950,7 +5058,7 @@ static bool settingIsAction(int option)
 {
     return option == MOPT_EXIT_GAME || option == MOPT_RESET_GAME || option == MOPT_REBOOT_TO_LOADER || option == MOPT_SAVE_RESTORE_STATE ||
            option == MOPT_RECENT_GAMES || option == MOPT_CONTROLLER_TEST || option == MOPT_REBOOT ||
-           option == MOPT_ENTER_BOOTSEL_MODE || option == MOPT_USB_DRIVE_MODE || option == MOPT_DATE_TIME || option == MOPT_CASSETTE;
+           option == MOPT_ENTER_BOOTSEL_MODE || option == MOPT_USB_DRIVE_MODE || option == MOPT_DATE_TIME || option == MOPT_CASSETTE || option == MOPT_SYSTEM_INFO;
 }
 
 // How an option is drawn: a switch, a slider, a value to choose
@@ -5237,6 +5345,7 @@ int showSettingsMenu(bool calledFromGame)
         if (i == MOPT_CONTROLLER_TEST) continue;
         if (i == MOPT_REBOOT) continue;
         if (i == MOPT_BOX_ART) continue;        // listed with the menu colors, below
+        if (i == MOPT_SYSTEM_INFO) continue;    // listed in the fixed tail, below
         if (i == MOPT_ENTER_BOOTSEL_MODE) continue;
         if (i == MOPT_USB_DRIVE_MODE) continue;
         if (i == MOPT_DATE_TIME) continue;      // listed in the fixed tail, below
@@ -5307,6 +5416,12 @@ int showSettingsMenu(bool calledFromGame)
     // g_settings_visibility_* array [MOPT_COUNT] with a positional initializer
     // list, so renumbering MOPT_* values would silently shift their settings.
     // Appending here keeps the enum untouched and pins the display order.
+#if FRENS_GFX_MENU
+    if (graphic && g_settings_visibility[MOPT_SYSTEM_INFO] >= 0)
+    {
+        visibleIndices[visibleCount++] = MOPT_SYSTEM_INFO;
+    }
+#endif
 #if FRENS_RTC
     // Date & time sets the board's real-time clock. Rom browser only: a running game may
     // be counting its cartridge clock from the board's (S-RTC), and moving the board's
@@ -5322,14 +5437,6 @@ int showSettingsMenu(bool calledFromGame)
     {
         visibleIndices[visibleCount++] = MOPT_CONTROLLER_TEST;
     }
-    // Forced visible for the same reason as MOPT_RECENT_GAMES above. Not beside Return to boot
-    // loader: a restart ends in the loader's picker too.
-    if (g_settings_visibility[MOPT_REBOOT] >= 0 && g_settings_visibility[MOPT_REBOOT_TO_LOADER] <= 0)
-    {
-        visibleIndices[visibleCount++] = MOPT_REBOOT;
-    }
-    bool rebootAsked = false; // in a game: chosen once, the help line asks for the second time
-    static const char *const rebootWarning = "Progress is lost. Press again to reboot";
     if (g_settings_visibility[MOPT_ENTER_BOOTSEL_MODE] > 0)
     {
         visibleIndices[visibleCount++] = MOPT_ENTER_BOOTSEL_MODE;
@@ -5347,6 +5454,14 @@ int showSettingsMenu(bool calledFromGame)
         visibleIndices[visibleCount++] = MOPT_USB_DRIVE_MODE;
     }
 #endif
+    // Last. Forced visible for the same reason as MOPT_RECENT_GAMES above. Not beside Return to
+    // boot loader: a restart ends in the loader's picker too.
+    if (g_settings_visibility[MOPT_REBOOT] >= 0 && g_settings_visibility[MOPT_REBOOT_TO_LOADER] <= 0)
+    {
+        visibleIndices[visibleCount++] = MOPT_REBOOT;
+    }
+    bool rebootAsked = false; // in a game: chosen once, the help line asks for the second time
+    static const char *const rebootWarning = "Progress is lost. Press again to reboot";
 #if FRENS_GFX_MENU
     MenuGfx::Settings panel = {};
     int shownTheme = settings.lcd.menuTheme;
@@ -5529,6 +5644,12 @@ int showSettingsMenu(bool calledFromGame)
             case MenuSettingsIndex::MOPT_REBOOT:
             {
                 label = "Reboot";
+                value = "";
+                break;
+            }
+            case MenuSettingsIndex::MOPT_SYSTEM_INFO:
+            {
+                label = "System info";
                 value = "";
                 break;
             }
@@ -6319,7 +6440,7 @@ int showSettingsMenu(bool calledFromGame)
                         firstVisibleOption = selectedOptionIndex - optionWindowSize + 1; // scroll down
                 }
             }
-            else if (pad & LEFT || pad & RIGHT || ((pad & A) && (optIndex == MOPT_EXIT_GAME || optIndex == MOPT_SAVE_RESTORE_STATE || optIndex == MOPT_REBOOT || optIndex == MOPT_ENTER_BOOTSEL_MODE || optIndex == MOPT_REBOOT_TO_LOADER || optIndex == MOPT_RESET_GAME || optIndex == MOPT_FDS_DISK_SWAP || optIndex == MOPT_CASSETTE || optIndex == MOPT_DISK || optIndex == MOPT_CONTROLLER_TEST || optIndex == MOPT_RECENT_GAMES || optIndex == MOPT_USB_DRIVE_MODE || optIndex == MOPT_DATE_TIME)))
+            else if (pad & LEFT || pad & RIGHT || ((pad & A) && (optIndex == MOPT_EXIT_GAME || optIndex == MOPT_SAVE_RESTORE_STATE || optIndex == MOPT_REBOOT || optIndex == MOPT_ENTER_BOOTSEL_MODE || optIndex == MOPT_REBOOT_TO_LOADER || optIndex == MOPT_RESET_GAME || optIndex == MOPT_FDS_DISK_SWAP || optIndex == MOPT_CASSETTE || optIndex == MOPT_DISK || optIndex == MOPT_CONTROLLER_TEST || optIndex == MOPT_RECENT_GAMES || optIndex == MOPT_USB_DRIVE_MODE || optIndex == MOPT_DATE_TIME || optIndex == MOPT_SYSTEM_INFO)))
             {
                 // LEFT/RIGHT on the action row cycles sub-selection
                 if (onActionRow && (pad & (LEFT | RIGHT)))
@@ -6372,6 +6493,15 @@ int showSettingsMenu(bool calledFromGame)
 #if FRENS_GFX_MENU
                     case MOPT_BOX_ART:
                         working.lcd.menuHideArt = !working.lcd.menuHideArt;
+                        break;
+#endif
+#if FRENS_GFX_MENU
+                    case MOPT_SYSTEM_INFO:
+                        if (pad & A)
+                        {
+                            showSystemInfo();
+                            startFrames = -1;
+                        }
                         break;
 #endif
                     case MOPT_CONTROLLER_TEST:
