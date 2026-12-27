@@ -60,6 +60,13 @@ namespace MenuBrowser
         bool wide;
 
         uint8_t pending; // Parts to draw
+        enum : uint8_t
+        {
+            NONE,
+            START,
+            RUNS
+        } reveal;
+        uint32_t revealAt; // ms
         uint32_t key;    // the selected entry: path and name
         int first, count, selected;
         int scrollFrames, scrollRoom, scroll;
@@ -638,6 +645,7 @@ namespace MenuBrowser
             return;
         S->pending = ALL;
         S->infoScreen = false;
+        S->reveal = State::NONE;
         if (S->wide)
         {
             // Nothing more is looked up, and no picture may come into the list. A search that was
@@ -689,6 +697,58 @@ namespace MenuBrowser
         return moved;
     }
 
+    static void draw(int circle = 0)
+    {
+        if (!S->pending)
+            return;
+        Browser b = {};
+        b.path = S->look.path;
+        b.clock = S->look.clock;
+        b.display = S->look.display;
+        b.keys = S->look.keys;
+        b.status = S->look.status;
+        b.version = S->look.version;
+        b.count = S->count;
+        b.first = S->first;
+        b.selected = S->selected;
+        b.scroll = S->scroll;
+        b.row = rowOf;
+        b.circle = circle;
+        drawBrowser(b, S->game, S->pending);
+        S->pending = 0;
+    }
+
+    void reveal()
+    {
+        if (S)
+            S->reveal = State::START;
+    }
+
+    void finish()
+    {
+        if (!S || S->reveal == State::NONE)
+            return;
+        S->reveal = State::NONE;
+        S->pending = ALL;
+        draw();
+    }
+
+    // The radius for this frame, by the clock: the same speed when drawing takes longer than a frame
+    static int circleNow()
+    {
+        constexpr uint32_t TIME_MS = 667;
+        const uint32_t now = (uint32_t)(time_us_64() / 1000);
+        if (S->reveal == State::START)
+            S->revealAt = now;
+        S->reveal = State::RUNS;
+        const uint32_t t = now - S->revealAt;
+        S->pending = ALL;
+        if (t < TIME_MS)
+            return 1 + (int)(t * t * (CIRCLE_ALL - 1) / (TIME_MS * TIME_MS));
+        S->reveal = State::NONE;
+        return 0;
+    }
+
     void frame(const Frens::RomLister::RomEntry *entries, int count, int first, int selected, const Look &look)
     {
         if (!S)
@@ -716,25 +776,15 @@ namespace MenuBrowser
         S->selected = selected;
         S->entries = entries;
         S->pending |= lookChanges(look);
+        if (S->reveal != State::NONE)
+        {
+            draw(circleNow());
+            return;
+        }
         searchFrame();
         if (scrollName())
             S->pending |= SELECTED;
-        if (!S->pending)
-            return;
-        Browser b = {};
-        b.path = S->look.path;
-        b.clock = S->look.clock;
-        b.display = S->look.display;
-        b.keys = S->look.keys;
-        b.status = S->look.status;
-        b.version = S->look.version;
-        b.count = count;
-        b.first = first;
-        b.selected = selected;
-        b.scroll = S->scroll;
-        b.row = rowOf;
-        drawBrowser(b, S->game, S->pending);
-        S->pending = 0;
+        draw();
     }
 
     // ---- the info screen ---------------------------------------------------------------------

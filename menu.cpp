@@ -2459,17 +2459,29 @@ static void gfxSplashScreen()
     MenuGfx::Splash page = {};
     splashPage(page);
     page.version = getVersionString(version, sizeof(version), true);
-    MenuGfx::drawSplash(page);
+    MenuGfx::drawSplash(page, 0);
     s_gfxClear = true;
     introtune::Tune tune;
     const bool tuneOn = !settings.lcd.menuNoTune;
     s_splashSound = tuneOn;
     bool playing = false;
+    uint64_t start = 0; // of the tune and the animation
+    int drawn = 0;      // the last tick
     DWORD pad = 0;
     for (int frames = 0; frames < 1000 && !pad; frames++)
     {
         Menu_LoadFrame();
-        playing = tuneOn && (playing || Frens::videoRunningUs() >= INTRO_TUNE_US);
+        if (!start && Frens::videoRunningUs() >= INTRO_TUNE_US)
+            start = time_us_64();
+        if (start)
+        {
+            // The whole page once when the firework is over: a controller that connects can take
+            // some frames, and the last sparks would stay
+            const int tick = (int)((time_us_64() - start) * 60 / 1000000);
+            MenuGfx::drawSplash(page, tick, drawn <= MenuGfx::SPLASH_FRAMES && tick > MenuGfx::SPLASH_FRAMES);
+            drawn = tick;
+        }
+        playing = tuneOn && start;
         s_tuneNow = playing ? &tune : nullptr;
         // Silence until then, as real samples: the silence the HSTX driver sends by itself has no
         // channel status, and a strict TV may keep its sound off until it gets that.
@@ -8123,12 +8135,18 @@ void menu(const char *title, char *errorMessage, bool isFatal, bool showSplash, 
         DisplayDacError();
     }
 #endif
+#if FRENS_GFX_MENU
+    bool fromSplash = false;
+#endif
     if (showSplash && !watchdog_enable_caused_reboot())
     {
         showSplash = false;
 #if !BOOTLOADER_BUILD
         printf("Showing splash screen\n");
         showSplashScreen();
+#if FRENS_GFX_MENU
+        fromSplash = true;
+#endif
 #else
         printf("Bootloader build, skipping splash screen\n");
 #endif
@@ -8151,6 +8169,10 @@ void menu(const char *title, char *errorMessage, bool isFatal, bool showSplash, 
     }
 #endif
     backToRoms(romlister);
+#if FRENS_GFX_MENU
+    if (fromSplash && Frens::Video::fbActive())
+        MenuBrowser::reveal();
+#endif
     bool startGame = false;
     bool startRecent = false;
     int oldIndex = -1;
@@ -8276,6 +8298,10 @@ void menu(const char *title, char *errorMessage, bool isFatal, bool showSplash, 
         }
         if (PAD1_Latch > 0 || startGame)
         {
+#if FRENS_GFX_MENU
+            if (PAD1_Latch & ~(UP | DOWN | LEFT | RIGHT))
+                MenuBrowser::finish(); // a panel may come over it
+#endif
 #if !HSTX
             if ((PAD1_Latch)&UP && (PAD1_Latch & SELECT))
             {

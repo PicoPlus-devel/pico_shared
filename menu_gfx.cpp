@@ -45,6 +45,7 @@ namespace MenuGfx
     static const frens_pixel_t *s_ink = themes[0].ink;
     static frens_pixel_t s_glassInk[INKS];
     static int s_mx, s_my;
+    static int s_circle; // only while drawBrowser() draws, see Browser::circle
 
     // ---- one line ---------------------------------------------------------------------------
 
@@ -69,7 +70,36 @@ namespace MenuGfx
             fb[x] = (frens_pixel_t)((fb[x] & PICTURE) | (s_px[x] & MENU));
     }
 
-    static inline void copyLine(int x0, int x1, Paint paint) { putPixels(s_line(s_y), x0, x1, paint); }
+    // Where the splash screen's firework explodes
+    constexpr int BANG_X = 298, BANG_Y = 24;
+
+    // The part of the line inside the circle. Every pixel is written once, so nothing flickers.
+    static void putCircle(frens_pixel_t *fb, int x0, int x1)
+    {
+        static const frens_pixel_t glow[] = {FRENS_RGB(255, 255, 255), FRENS_RGB(255, 240, 144), FRENS_RGB(255, 208, 64),
+                                             FRENS_RGB(255, 152, 48), FRENS_RGB(240, 96, 40), FRENS_RGB(208, 32, 40)};
+        constexpr int EDGE = sizeof(glow) / sizeof(glow[0]);
+        const int dy = s_y - BANG_Y, in = s_circle > EDGE ? s_circle - EDGE : 0;
+        for (int x = x0; x < x1; x++)
+        {
+            const int d = (x - BANG_X) * (x - BANG_X) + dy * dy;
+            if (d >= s_circle * s_circle)
+                continue;
+            int i = EDGE;
+            if (d >= in * in)
+                for (i = 0; i < EDGE - 1 && d < (s_circle - i - 1) * (s_circle - i - 1); i++)
+                    ;
+            fb[x] = i < EDGE ? glow[i] : s_px[x];
+        }
+    }
+
+    static inline void copyLine(int x0, int x1, Paint paint)
+    {
+        if (s_circle)
+            putCircle(s_line(s_y), x0, x1);
+        else
+            putPixels(s_line(s_y), x0, x1, paint);
+    }
 
     static inline bool inRow(int top, int h) { return s_y >= top && s_y < top + h; }
 
@@ -760,6 +790,7 @@ namespace MenuGfx
 
     void drawBrowser(const Browser &b, const Game &g, uint8_t parts)
     {
+        s_circle = b.circle;
         if (parts & HEADER)
             drawHeader(b.path, b.clock, b.display);
         const int rows = browserRows(), x1 = listRight();
@@ -785,6 +816,7 @@ namespace MenuGfx
             drawCard(g, false);
         if (parts & FOOTER)
             drawFooter(b.keys, b.status, b.version);
+        s_circle = 0;
     }
 
     // ---- the info screen -----------------------------------------------------------------------
@@ -1456,12 +1488,125 @@ namespace MenuGfx
 
     // ---- the splash screen ---------------------------------------------------------------------
 
-    void drawSplash(const Splash &s)
+    // ---- the splash screen's animation: all of it follows from the tick, nothing is kept -----
+
+    constexpr int FIREWORK_ROWS = 72, KNEE_X = 270;
+
+    static void dot(int x, int y, int size, frens_pixel_t c)
+    {
+        if (inRow(y, size))
+            fill(x, x + size, c);
+    }
+
+    // The path of the dot: along the line, then up
+    static int pathY(int x, int y)
+    {
+        const int d = x - KNEE_X;
+        return d <= 0 ? y : y - d * d * (y - BANG_Y) / ((BANG_X - KNEE_X) * (BANG_X - KNEE_X));
+    }
+
+    static void splashLine(int tick, int x0, int x1, int y, frens_pixel_t ink)
+    {
+        static const frens_pixel_t glow[] = {FRENS_RGB(255, 255, 255), FRENS_RGB(255, 240, 144), FRENS_RGB(255, 208, 64), FRENS_RGB(255, 152, 48), FRENS_RGB(240, 96, 40)};
+        if (tick >= SPLASH_BURST)
+        {
+            // The bend burns away, the line runs on to the edge
+            const int t = tick - SPLASH_BURST, to = KNEE_X + t * 3;
+            rect(x0, y, to < x1 ? to : x1, 1, ink);
+            for (int x = KNEE_X; x < BANG_X - 2 * t; x++)
+                if (s_y <= pathY(x, y) && s_y >= pathY(x + 1, y))
+                    fill(x, x + 1, ink);
+            return;
+        }
+        const int head = x0 + (BANG_X - x0) * (tick < 0 ? 0 : tick) / SPLASH_BURST;
+        for (int x = x0; x <= head; x++)
+        {
+            const int y0 = pathY(x, y), y1 = x < head ? pathY(x + 1, y) : y0, back = (head - x) / 6;
+            if (s_y <= y0 && s_y >= y1)
+                fill(x, x + 1, back < 5 ? glow[back] : ink);
+        }
+        const int hy = pathY(head, y);
+        if (inRow(hy - 1, 3))
+            fill(head - (s_y == hy ? 2 : 1), head + (s_y == hy ? 3 : 2), glow[s_y == hy ? 0 : 1]);
+    }
+
+    // Bright colours in a circle of 192 steps
+    static frens_pixel_t rainbow(int at)
+    {
+        at = at % 192;
+        const int part = at >> 5, up = 80 + (at & 31) * 175 / 31, down = 335 - up;
+        const int r = part == 0 || part == 5 ? 255 : part == 1 ? down : part == 4 ? up : 80;
+        const int g = part == 1 || part == 2 ? 255 : part == 3 ? down : part == 0 ? up : 80;
+        const int b = part == 3 || part == 4 ? 255 : part == 5 ? down : part == 2 ? up : 80;
+        return FRENS_RGB(r, g, b);
+    }
+
+    // The light of the explosion runs over the title, from the right to the left, and leaves it in
+    // colours that flow on
+    static void titleColours(int tick, int top, int x0, frens_pixel_t ink)
+    {
+        const int t = tick - SPLASH_BURST - 4;
+        if (t < 0 || !inRow(top, 16))
+            return;
+        const int slant = (s_y - top) / 2, at = WIDTH + 8 - t * 5 - slant;
+        for (int x = at < x0 ? x0 : at; x < WIDTH; x++)
+            if (s_px[x] == ink)
+                s_px[x] = x < at + 14 ? FRENS_RGB(255, 255, 255) : rainbow(x + slant + tick);
+    }
+
+    static void burst(int t, int life, int cx, int cy, int radius, int count, int turn, const frens_pixel_t *ink)
+    {
+        // The unit circle in 32 steps, times 64
+        static const int8_t wave[] = {0, 12, 24, 36, 45, 53, 59, 63, 64, 63, 59, 53, 45, 36, 24, 12, 0, -12, -24, -36, -45, -53, -59, -63, -64, -63, -59, -53, -45, -36, -24, -12};
+        if (t < 0 || t >= life)
+            return;
+        for (int tail = 2; tail >= 0; tail--)
+        {
+            const int age = t - tail * 3;
+            if (age < 0)
+                continue;
+            const int u = age * 256 / life, out = u * (512 - u) >> 8; // fast, then slowing down
+            const int fall = 14 * u * u >> 16, shade = u * 4 >> 8;
+            for (int i = 0; i < count; i++)
+            {
+                const int a = (i * 32 / count + turn) & 31;
+                if (u > 170 && ((age + i * 3) & 4)) // it flickers out
+                    continue;
+                const int reach = radius - (i & 1) * radius / 6;
+                const int x = cx + (wave[(a + 8) & 31] * reach * out >> 14), y = cy + (wave[a] * reach * out >> 14) + fall;
+                dot(x, y, tail || u > 150 ? 1 : 2, ink[shade + tail < 4 ? shade + tail : 4]);
+            }
+        }
+    }
+
+    static void firework(int tick)
+    {
+        static const frens_pixel_t gold[] = {FRENS_RGB(255, 255, 224), FRENS_RGB(255, 208, 64), FRENS_RGB(255, 136, 40), FRENS_RGB(208, 56, 40), FRENS_RGB(112, 32, 40)};
+        static const frens_pixel_t blue[] = {FRENS_RGB(240, 255, 255), FRENS_RGB(112, 216, 255), FRENS_RGB(64, 144, 255), FRENS_RGB(56, 80, 200), FRENS_RGB(40, 40, 104)};
+        static const frens_pixel_t green[] = {FRENS_RGB(240, 255, 224), FRENS_RGB(160, 255, 112), FRENS_RGB(64, 216, 96), FRENS_RGB(32, 136, 80), FRENS_RGB(24, 64, 48)};
+        const int t = tick - SPLASH_BURST;
+        if (t < 0)
+            return;
+        if (t < 7) // the flash
+        {
+            const int r = t < 4 ? 2 + 2 * t : 14 - 2 * t, d = s_y - BANG_Y;
+            for (int x = -r; x <= r; x++)
+                if (x * x + d * d <= r * r)
+                    fill(BANG_X + x, BANG_X + x + 1, t < 3 ? FRENS_RGB(255, 255, 255) : gold[1]);
+        }
+        burst(t, 72, BANG_X, BANG_Y, 36, 16, 0, gold);
+        burst(t, 60, BANG_X, BANG_Y, 19, 8, 2, blue);
+        burst(t - 14, 56, BANG_X - 46, BANG_Y + 6, 24, 12, 1, green);
+        burst(t - 26, 56, BANG_X - 92, BANG_Y - 2, 24, 12, 0, blue);
+    }
+
+    void drawSplash(const Splash &s, int tick, bool all)
     {
         const frens_pixel_t *ink = themes[0].ink; // the picture is dark, whatever the theme
         const Picture8 &p = *s.picture;
         const int px = 6, py = 8, x0 = px + p.width + 6, x1 = WIDTH - 3;
-        for (s_y = 0; s_y < HEIGHT; s_y++)
+        const int rows = all ? HEIGHT : tick <= SPLASH_FRAMES ? FIREWORK_ROWS : py + 16; // the title goes on
+        for (s_y = 0; s_y < rows; s_y++)
         {
             fill(0, WIDTH, ink[BG]);
             rect(px - 1, py - 1, px + p.width + 1, p.height + 2, ink[LINE]);
@@ -1473,10 +1618,11 @@ namespace MenuGfx
             }
             int y = 8;
             bigText(x0, y, WIDTH, s.title, -1, ink[STAR]);
+            titleColours(tick, y, x0, ink[STAR]);
             y += 20;
             text(x0, y, x1, s.subtitle, ink[SOFT]);
             y += 12;
-            rect(x0, y, x1, 1, ink[ACCENT]);
+            splashLine(tick, x0, x1, y, ink[ACCENT]);
             y += 2;
             for (int i = 0; i < s.creditCount; i++)
             {
@@ -1491,7 +1637,8 @@ namespace MenuGfx
             }
             textCentre(px, py + p.height + 8, px + p.width, s.version, ink[STAR]);
             textCentre(0, HEIGHT - 12, WIDTH, s.link, ink[SOFT]);
-            copyLine(0, WIDTH, Paint::OPAQUE);
+            firework(tick);
+            copyLine(all ? 0 : x0 - 2, WIDTH, Paint::OPAQUE);
         }
     }
 }

@@ -207,6 +207,57 @@ int main(int argc, char **argv)
     check(!memcmp(once, fb, sizeof(fb)), "the browser covers the whole screen");
     save("t-waiting");
 
+    // After the splash screen it opens as a growing circle
+    for (int how = 0; how < 3; how++) // to its end, cut short by a button, by another screen
+    {
+        static frens_pixel_t before[HEIGHT][WIDTH];
+        memset(fb, 0x55, sizeof(fb));
+        MenuBrowser::redraw();
+        MenuBrowser::reveal();
+        const int reads = host.reads, opens = host.opens;
+        int n = 0, last = 0, edge = 0;
+        bool good = true;
+        for (; n < 100; n++)
+        {
+            memcpy(before, fb, sizeof(fb));
+            frames(1);
+            host.us += 16667;
+            int open = 0, other = 0;
+            for (int y = 0; y < HEIGHT; y++)
+                for (int x = 0; x < WIDTH; x++)
+                {
+                    const bool drawn = memcmp(&fb[y][x], "\x55\x55", 2);
+                    open += drawn;
+                    other += drawn && fb[y][x] != once[y][x]; // the glowing edge
+                    // what is open stays open
+                    good &= drawn || !memcmp(&before[y][x], "\x55\x55", 2);
+                }
+            good &= open >= last && open - last < WIDTH * HEIGHT / 8;
+            last = open;
+            edge = std::max(edge, other);
+            if (n == 24)
+                save("t-circle");
+            if (!memcmp(once, fb, sizeof(fb)) || (how && n == 20))
+                break;
+        }
+        printf("      circle: %d frames, edge of at most %d pixels\n", n, edge);
+        if (!how)
+            check(good && n > 36 && n < 43 && edge > 500 && edge < 3500, "the browser opens as a growing circle");
+        else
+        {
+            check(memcmp(once, fb, sizeof(fb)), "   halfway");
+            if (how == 1)
+                MenuBrowser::finish();
+            else
+            {
+                MenuBrowser::redraw();
+                frames(1);
+            }
+            check(!memcmp(once, fb, sizeof(fb)), how == 1 ? "   a button completes it at once" : "   another screen ends it");
+        }
+        check(host.reads == reads && host.opens == opens, "   the card is left alone meanwhile");
+    }
+
     // The first visit reads the rom
     int n = 2;
     for (; n < 1000 && !artShown(crc, false); n++)

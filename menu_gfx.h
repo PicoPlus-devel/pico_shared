@@ -132,7 +132,10 @@ namespace MenuGfx
         int scroll;          // pixels the name of the selected entry has moved to the left
         void (*row)(void *context, int index, ListRow &out);
         void *context;
+        int circle;          // draw only what is inside a circle of this radius around the splash screen's
+                             // firework, with a glowing edge; 0: everything
     };
+    constexpr int CIRCLE_ALL = 380; // from this radius on the circle holds the whole screen
 
     // A QR code, made with tools/mkqr.py: size x size modules, a row in (size + 7) / 8 bytes, the
     // left module in the highest bit, 1 = dark
@@ -353,7 +356,10 @@ namespace MenuGfx
         const Code *metadata; // link to the metadata pack, for the rom browser; nullptr: there is no pack, so no box art either
         const Code *repo;     // link to the page on GitHub, for System info; nullptr: none. At most 29 modules
     };
-    void drawSplash(const Splash &s);
+    // tick: frames since the start of the tune. The line under the title is drawn from the left, turns
+    // up and explodes at SPLASH_BURST, the last chord. From SPLASH_FRAMES on only the title's colours move.
+    constexpr int SPLASH_BURST = 216, SPLASH_FRAMES = SPLASH_BURST + 90;
+    void drawSplash(const Splash &s, int tick = SPLASH_FRAMES, bool all = true);
 }
 
 // The application's page, next to its splash() for the text menu. The version is filled in.

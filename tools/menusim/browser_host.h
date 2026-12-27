@@ -59,6 +59,7 @@ struct HostCard
 extern HostCard host;
 
 inline std::string hostPath(const char *p) { return p[0] == '/' ? host.card + p : host.folder + "/" + p; }
+inline uint64_t time_us_64() { return host.us; }
 inline uint32_t time_us_32() { return host.us += 1500; } // a 4 KB read takes about this
 inline FRESULT f_stat(const char *p, FILINFO *i)
 {

@@ -40,6 +40,10 @@ namespace MenuBrowser
     void close();
     // Something else was on the screen: draw everything again in the next frame()
     void redraw();
+    // After the splash screen: the browser opens as a growing circle over what is on the screen. No
+    // file is read meanwhile. finish(): the whole browser at once, before something is drawn over it.
+    void reveal();
+    void finish();
     // The files on the card may have changed: look the selected game up again
     void forget(bool pack);
     // One frame of the browser. first and selected are indices in entries.
