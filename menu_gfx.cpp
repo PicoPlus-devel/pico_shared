@@ -658,14 +658,15 @@ namespace MenuGfx
         int ax = 0, ay = 0;
         artAt(g, infoScreen, ax, ay);
         char last[24] = "", when[72] = "";
-        if (g.sizeKB)
-        {
-            if (g.players && g.players[0])
-                snprintf(last, sizeof(last), "%sP %dK", g.players, g.sizeKB);
-            else
-                snprintf(last, sizeof(last), "%dK", g.sizeKB);
-            snprintf(when, sizeof(when), "%s%s%s", g.year ? g.year : "", g.year && g.year[0] ? " " : "", g.maker ? g.maker : "");
-        }
+        // The size of a cue sheet is not known
+        const bool players = g.players && g.players[0];
+        if (g.sizeKB && players)
+            snprintf(last, sizeof(last), "%sP %dK", g.players, g.sizeKB);
+        else if (g.sizeKB)
+            snprintf(last, sizeof(last), "%dK", g.sizeKB);
+        else if (players)
+            snprintf(last, sizeof(last), "%sP", g.players);
+        snprintf(when, sizeof(when), "%s%s%s", g.year ? g.year : "", g.year && g.year[0] ? " " : "", g.maker ? g.maker : "");
         // Without metadata: the name of the file, on two lines
         uint16_t nameAt[2] = {0, 0};
         uint8_t nameLen[2] = {0, 0};

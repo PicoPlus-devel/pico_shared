@@ -395,6 +395,79 @@ void __not_in_flash_func(hstx_encode_data_island)(hstx_data_island_t *out, const
     out->words[35] = guard_word;
 }
 
+// Lane 0 of a 4-sample audio packet: the header, which only differs in the B flag of the first sample.
+static uint16_t audio_lane0[2][32];
+
+void hstx_encode_audio_init(void)
+{
+    hstx_packet_t packet;
+    for (int b = 0; b < 2; b++) {
+        hstx_packet_init(&packet);
+        packet.header[0] = 0x02;
+        packet.header[1] = 0x0F;
+        packet.header[2] = b << 4;
+        compute_header_parity(&packet);
+        encode_header_to_lane0(&packet, audio_lane0[b], 2, true); // no vsync, hsync
+    }
+}
+
+// Four symbols of lanes 1 and 2: byte n of the four subpackets, one in each byte of v.
+static inline __attribute__((always_inline)) void encode_audio_row(uint32_t *out, const uint16_t *lane0, uint32_t v)
+{
+    uint32_t t = (v ^ (v >> 7)) & 0x00aa00aa;
+    v = v ^ t ^ (t << 7);
+    t = (v ^ (v >> 14)) & 0x0000cccc;
+    v = v ^ t ^ (t << 14);
+    out[0] = lane0[0] | (uint32_t)ter_c4[v & 0xF] << 10 | (uint32_t)ter_c4[(v >> 8) & 0xF] << 20;
+    out[1] = lane0[1] | (uint32_t)ter_c4[(v >> 16) & 0xF] << 10 | (uint32_t)ter_c4[(v >> 24) & 0xF] << 20;
+    out[2] = lane0[2] | (uint32_t)ter_c4[(v >> 4) & 0xF] << 10 | (uint32_t)ter_c4[(v >> 12) & 0xF] << 20;
+    out[3] = lane0[3] | (uint32_t)ter_c4[(v >> 20) & 0xF] << 10 | (uint32_t)ter_c4[v >> 28] << 20;
+}
+
+int __not_in_flash_func(hstx_encode_audio_island)(uint32_t *out, const audio_sample_t *samples, int frame_count)
+{
+    // Channel status of these four frames, see channel_status_bit()
+    const uint32_t cs = frame_count < 40 ? cs_bytes[frame_count >> 3] >> (frame_count & 4) : 0;
+    // Rows 1, 2, 4, 5, 6 and 7 of the subpackets; rows 0 and 3 are always zero.
+    uint32_t left_lo = 0, left_hi = 0, right_lo = 0, right_hi = 0, flags = 0, parity = 0;
+    for (int i = 0; i < 4; i++) {
+        const uint32_t l = (uint16_t)samples[i].left, r = (uint16_t)samples[i].right, c = (cs >> i) & 1;
+        const uint32_t ll = l & 0xFF, lh = l >> 8, rl = r & 0xFF, rh = r >> 8;
+        uint32_t pl = ll ^ lh, pr = rl ^ rh;
+        pl = (0x6996u >> ((pl ^ (pl >> 4)) & 0xF)) & 1;
+        pr = (0x6996u >> ((pr ^ (pr >> 4)) & 0xF)) & 1;
+        const uint32_t f = (c << 2) | ((pl ^ c) << 3) | (c << 6) | ((pr ^ c) << 7);
+        const uint32_t p = bch_table[bch_table[bch_table[bch_table[bch_table[bch_table[ll] ^ lh]] ^ rl] ^ rh] ^ f];
+        const int s = i * 8;
+        left_lo |= ll << s;
+        left_hi |= lh << s;
+        right_lo |= rl << s;
+        right_hi |= rh << s;
+        flags |= f << s;
+        parity |= p << s;
+    }
+
+    const uint32_t guard_word = make_hstx_word(ter_c4[0xC | 2], GUARD_BAND_SYMBOL, GUARD_BAND_SYMBOL);
+    const uint32_t zero = make_hstx_word(0, ter_c4[0], ter_c4[0]);
+    const uint16_t *lane0 = audio_lane0[frame_count == 0];
+    out[0] = guard_word;
+    out[1] = guard_word;
+    out += 2;
+    for (int i = 0; i < 4; i++) {
+        out[i] = lane0[i] | zero;
+        out[i + 12] = lane0[i + 12] | zero;
+    }
+    encode_audio_row(out + 4, lane0 + 4, left_lo);
+    encode_audio_row(out + 8, lane0 + 8, left_hi);
+    encode_audio_row(out + 16, lane0 + 16, right_lo);
+    encode_audio_row(out + 20, lane0 + 20, right_hi);
+    encode_audio_row(out + 24, lane0 + 24, flags);
+    encode_audio_row(out + 28, lane0 + 28, parity);
+    out[32] = guard_word;
+    out[33] = guard_word;
+    return frame_count == 188 ? 0 : frame_count + 4;
+}
+
 static hstx_data_island_t null_islands[4];
 static bool null_islands_initialized = false;
 

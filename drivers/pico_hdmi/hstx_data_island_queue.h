@@ -24,6 +24,13 @@ void hstx_di_queue_set_sample_rate(uint32_t sample_rate);
 bool hstx_di_queue_push(const hstx_data_island_t *island);
 
 /**
+ * The next free place in the queue (HSTX_DATA_ISLAND_WORDS words), NULL if the queue is full, so that a
+ * packet can be made in place. hstx_di_queue_commit() then adds it.
+ */
+uint32_t *hstx_di_queue_claim(void);
+void hstx_di_queue_commit(void);
+
+/**
  * Get the current number of items in the queue.
  */
 uint32_t hstx_di_queue_get_level(void);

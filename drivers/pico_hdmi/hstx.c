@@ -538,16 +538,16 @@ void __not_in_flash_func(hstx_push_audio_sample)(const int left, const int right
             acc_count = 0;
             return;
         }
-        hstx_packet_t packet;
-        // _cs variant: carries IEC 60958 channel status with a valid
+        // Carries IEC 60958 channel status with a valid
         // sample-frequency code. Strict HDMI sinks mute all-zero channel
         // status even with a correct Audio InfoFrame; lax sinks (capture
         // cards) decode it but with glitches.
-        g_hdmi_audio_frame_counter = hstx_packet_set_audio_samples_cs(&packet, acc_buf, 4, g_hdmi_audio_frame_counter);
-
-        hstx_data_island_t island;
-        hstx_encode_data_island(&island, &packet, false, true);
-        (void)hstx_di_queue_push(&island);
+        uint32_t *island = hstx_di_queue_claim();
+        if (island)
+        {
+            g_hdmi_audio_frame_counter = hstx_encode_audio_island(island, acc_buf, g_hdmi_audio_frame_counter);
+            hstx_di_queue_commit();
+        }
         acc_count = 0;
     }
 }

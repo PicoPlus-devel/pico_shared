@@ -7,7 +7,9 @@
 #include "crc32.h"
 #include "ff.h"
 #endif
+#include <ctype.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <strings.h>
 
@@ -108,6 +110,18 @@ namespace MenuBrowser
     {
         const char *dot = strrchr(name, '.');
         return dot ? dot : "";
+    }
+
+    static bool isDisc(const char *name)
+    {
+        const char *e = extensionOf(name);
+        return !strcasecmp(e, ".cue") || !strcasecmp(e, ".chd");
+    }
+
+    // The size to show. Not that of a cue sheet, a small text file beside the disc image.
+    static int sizeInKB(const char *name, uint32_t size)
+    {
+        return strcasecmp(extensionOf(name), ".cue") ? (int)(size / 1024) : 0;
     }
 
     static void withoutExtension(char *to, size_t size, const char *name)
@@ -285,13 +299,71 @@ namespace MenuBrowser
         closeFile();
     }
 
+    static void textPath(char *path, size_t size)
+    {
+        char digits[9];
+        snprintf(digits, sizeof(digits), "%08lX", (unsigned long)S->crc);
+        snprintf(path, size, "/Metadata/%s/Descr/%c/%s.txt", S->system, digits[0], digits);
+    }
+
+    // The CRC32 of the first length bytes of a name: its letters and digits, in lower case, without what is
+    // between brackets, and "usa" after it for the American edition.
+    static uint32_t crcOfName(const char *name, size_t length, bool usa)
+    {
+        uint32_t crc = 0;
+        int depth = 0;
+        for (size_t i = 0; i < length; i++)
+        {
+            const char c = name[i];
+            if (c == '(' || c == '[')
+                depth++;
+            else if ((c == ')' || c == ']') && depth)
+                depth--;
+            else if (!depth && isalnum((unsigned char)c))
+            {
+                const uint8_t low = (uint8_t)tolower((unsigned char)c);
+                crc = update_crc32(crc, &low, 1);
+            }
+        }
+        return usa ? update_crc32(crc, (const uint8_t *)"usa", 3) : crc;
+    }
+
+    // Disc images are looked up by name: the checksum of a cue sheet differs from dump to dump, and that of a disc
+    // takes too long. Tried without the last " - part" as well, for names with something added.
+    static void findDisc(const char *name)
+    {
+        char path[64];
+        size_t length = strlen(name) - strlen(extensionOf(name));
+        const bool usa = strstr(name, "(USA") != nullptr;
+        while (length)
+        {
+            for (int i = usa ? 0 : 1; i < 2; i++)
+            {
+                S->crc = crcOfName(name, length, i == 0);
+                textPath(path, sizeof(path));
+                if (f_stat(path, &S->info) == FR_OK)
+                    return;
+            }
+            do
+                length--;
+            while (length && !(name[length] == '-' && strchr(" _", name[length - 1]) && strchr(" _", name[length + 1])));
+        }
+    }
+
     static void readText()
     {
-        char path[64], digits[9];
-        snprintf(digits, sizeof(digits), "%08lX", (unsigned long)S->crc);
-        snprintf(path, sizeof(path), "/Metadata/%s/Descr/%c/%s.txt", S->system, digits[0], digits);
+        char path[64];
+        textPath(path, sizeof(path));
         UINT got = 0;
-        const bool there = openFile(path) && read(S->textFile, TEXT_SIZE - 1, got) && got > 0;
+        bool there = openFile(path) && read(S->textFile, TEXT_SIZE - 1, got) && got > 0;
+        if (there && got >= 9 && S->textFile[0] == '=') // another name of a game: =CRC of that game
+        {
+            S->textFile[9] = 0;
+            S->crc = strtoul(S->textFile + 1, nullptr, 16);
+            textPath(path, sizeof(path));
+            got = 0;
+            there = openFile(path) && read(S->textFile, TEXT_SIZE - 1, got) && got > 0;
+        }
         S->textFile[got] = 0;
         closeFile();
         S->game.state = there ? Game::KNOWN : Game::PLAIN;
@@ -394,7 +466,13 @@ namespace MenuBrowser
                 noGame();
                 return false;
             }
-            S->game.sizeKB = (int)(S->info.fsize / 1024);
+            S->game.sizeKB = sizeInKB(S->name, (uint32_t)S->info.fsize);
+            if (S->pack && isDisc(S->name))
+            {
+                findDisc(S->name);
+                S->step = Step::TEXT;
+                return true;
+            }
             if (!S->pack || S->info.fsize > MAX_ROM || S->info.fsize <= (FSIZE_t)S->crcOffset)
             {
                 noGame();
@@ -676,9 +754,11 @@ namespace MenuBrowser
         copy(e.Path, sizeof(e.Path), name);
         select(&e);
         S->key = 0; // the browser looks its own game up again
-        S->game.sizeKB = (int)(size / 1024);
+        S->game.sizeKB = sizeInKB(name, size);
         S->crc = crc;
-        if (crc && S->pack)
+        if (S->pack && isDisc(name))
+            findDisc(name);
+        if (S->pack && (crc || isDisc(name)))
             S->step = Step::TEXT;
         else
             noGame();

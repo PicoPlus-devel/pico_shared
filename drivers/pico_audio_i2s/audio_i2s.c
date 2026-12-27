@@ -251,7 +251,9 @@ void __not_in_flash_func(audio_i2s_enqueue_sample)(uint32_t sample32)
 		write_index = next_write;
 		// Disable IRQs to prevent dma_handler from racing with this DMA restart logic.
 		uint32_t save = save_and_disable_interrupts();
-		if (!dma_channel_is_busy(audio_i2s.dma_chan))
+		// A block that ended just now has its interrupt still pending: dma_handler() then goes on
+		// with the next one. Starting here as well would play the old block again, a pop.
+		if (!dma_channel_is_busy(audio_i2s.dma_chan) && !(dma_hw->intr & (1u << audio_i2s.dma_chan)))
 		{
 			size_t available = (write_index >= read_index)
 								   ? (write_index - read_index)
