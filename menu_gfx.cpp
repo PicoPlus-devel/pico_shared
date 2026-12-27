@@ -657,13 +657,20 @@ namespace MenuGfx
         const bool art = g.artWidth > 0;
         int ax = 0, ay = 0;
         artAt(g, infoScreen, ax, ay);
-        char last[24] = "", when[72] = "";
+        char last[24] = "", when[72] = "", size[16] = "";
+        const int tenths = (g.sizeKB * 10 + 512) / 1024; // of a MB
+        if (g.sizeKB >= 1000 && tenths % 10)
+            snprintf(size, sizeof(size), "%d.%dM", tenths / 10, tenths % 10);
+        else if (g.sizeKB >= 1000)
+            snprintf(size, sizeof(size), "%dM", tenths / 10);
+        else if (g.sizeKB)
+            snprintf(size, sizeof(size), "%dK", g.sizeKB);
         // The size of a cue sheet is not known
         const bool players = g.players && g.players[0];
         if (g.sizeKB && players)
-            snprintf(last, sizeof(last), "%sP %dK", g.players, g.sizeKB);
+            snprintf(last, sizeof(last), "%sP %s", g.players, size);
         else if (g.sizeKB)
-            snprintf(last, sizeof(last), "%dK", g.sizeKB);
+            snprintf(last, sizeof(last), "%s", size);
         else if (players)
             snprintf(last, sizeof(last), "%sP", g.players);
         snprintf(when, sizeof(when), "%s%s%s", g.year ? g.year : "", g.year && g.year[0] ? " " : "", g.maker ? g.maker : "");

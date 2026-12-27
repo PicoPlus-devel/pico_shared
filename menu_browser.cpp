@@ -311,10 +311,17 @@ namespace MenuBrowser
     static uint32_t crcOfName(const char *name, size_t length, bool usa)
     {
         uint32_t crc = 0;
+        // Genesis cartridge games with CD music are kept apart from the Sega CD games of the same name: "MD+ Streets
+        // of Rage 2", "Streets of Rage 2 MD+" and "Streets of Rage 2 [MD+]" are all "mdstreetsofrage2"
+        const char *plus = strstr(name, "MD+");
+        if (plus)
+            crc = update_crc32(crc, (const uint8_t *)"md", 2);
         int depth = 0;
         for (size_t i = 0; i < length; i++)
         {
             const char c = name[i];
+            if (plus && name + i >= plus && name + i < plus + 3)
+                continue;
             if (c == '(' || c == '[')
                 depth++;
             else if ((c == ')' || c == ']') && depth)

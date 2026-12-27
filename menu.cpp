@@ -5000,6 +5000,24 @@ static void menuScreenEnd(int margintop, int marginbottom, bool restoreMode)
     Frens::Video::marginsRestore(margintop, marginbottom);
 }
 
+#if FRENS_GFX_MENU
+// A message on a screen of its own: no game and no list behind it. Empty lines are left out.
+static void gfxStandAlone(MenuGfx::Message m, bool yesNo)
+{
+    int n = 0;
+    for (int i = 0; i < m.count; i++)
+        if (m.lines[i])
+            m.lines[n++] = m.lines[i];
+    m.count = n;
+    char keys[24];
+    snprintf(keys, sizeof(keys), "%s Yes  %s No", buttonLabel1, buttonLabel2);
+    if (yesNo)
+        m.keys = keys;
+    s_gfxClear = true;
+    gfxMessage(m);
+}
+#endif
+
 bool menuConfirmPrompt(const char *line1, const char *line2, const char *line3)
 {
     int mt = 0, mb = 0;
@@ -5018,6 +5036,10 @@ bool menuConfirmPrompt(const char *line1, const char *line2, const char *line3)
     putText(centerColClamped(strlen(tmp)), row++, tmp, settings.fgcolor, settings.bgcolor);
     snprintf(tmp, sizeof(tmp), "%s:No_", buttonLabel2);
     putText(centerColClamped(strlen(tmp)), row++, tmp, settings.fgcolor, settings.bgcolor);
+#if FRENS_GFX_MENU
+    if (Frens::Video::fbActive())
+        gfxStandAlone({nullptr, {line1, line2, line3}, 3, false, nullptr}, true);
+#endif
 
     waitForNoButtonPress();
     bool yes = false;
@@ -5047,6 +5069,10 @@ void menuNoticeScreen(const char *line1, const char *line2,
     if (line2) putText(centerColClamped(strlen(line2)), row++, line2, settings.fgcolor, settings.bgcolor);
     if (line3) putText(centerColClamped(strlen(line3)), row++, line3, settings.fgcolor, settings.bgcolor);
     if (line4) putText(centerColClamped(strlen(line4)), row++, line4, settings.fgcolor, settings.bgcolor);
+#if FRENS_GFX_MENU
+    if (Frens::Video::fbActive())
+        gfxStandAlone({nullptr, {line1, line2, line3, line4}, 4, false, nullptr}, false);
+#endif
     drawAllLines(-1);
     Menu_LoadFrame();
 
