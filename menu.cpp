@@ -2480,6 +2480,8 @@ static void gfxSplashScreen()
     splashPage(page);
     page.version = getVersionString(version, sizeof(version), true);
     MenuGfx::drawSplash(page, 0);
+    const uint64_t shown = time_us_64();
+    MenuGfx::ClipState clip = {};
     s_gfxClear = true;
     introtune::Tune tune;
     const bool tuneOn = !settings.lcd.menuNoTune;
@@ -2491,14 +2493,15 @@ static void gfxSplashScreen()
     for (int frames = 0; frames < 1000 && !pad; frames++)
     {
         Menu_LoadFrame();
+        MenuGfx::drawClip(page, clip, (uint32_t)(time_us_64() - shown));
         if (!start && Frens::videoRunningUs() >= INTRO_TUNE_US)
             start = time_us_64();
         if (start)
         {
-            // The whole page once when the firework is over: a controller that connects can take
+            // All of the text once when the firework is over: a controller that connects can take
             // some frames, and the last sparks would stay
             const int tick = (int)((time_us_64() - start) * 60 / 1000000);
-            MenuGfx::drawSplash(page, tick, drawn <= MenuGfx::SPLASH_FRAMES && tick > MenuGfx::SPLASH_FRAMES);
+            MenuGfx::drawSplash(page, tick, drawn <= MenuGfx::SPLASH_FRAMES && tick > MenuGfx::SPLASH_FRAMES ? MenuGfx::SplashPart::TEXT : MenuGfx::SplashPart::MOVING);
             drawn = tick;
         }
         playing = tuneOn && start;
@@ -5593,12 +5596,10 @@ int showSettingsMenu(bool calledFromGame)
             }
         }
 #if FRENS_GFX_MENU
-        // Box art or the list alone, below the theme. In-game there is no list to see it in.
-        if (i == MOPT_FONT_BACK_COLOR && graphic && !calledFromGame)
-        {
-            if (gfxArtOffered())
-                visibleIndices[visibleCount++] = MOPT_BOX_ART;
-        }
+        // Box art or the list alone, below the theme. In-game there is no list to see it in; an
+        // arcade port with a carousel asks for it with a visibility of 1.
+        if (i == MOPT_FONT_BACK_COLOR && graphic && (g_settings_visibility[MOPT_BOX_ART] > 0 || (!calledFromGame && gfxArtOffered())))
+            visibleIndices[visibleCount++] = MOPT_BOX_ART;
         if (i == MOPT_FONT_BACK_COLOR && graphic)
         {
             visibleIndices[visibleCount++] = MOPT_MENU_TUNE;
@@ -5882,7 +5883,7 @@ int showSettingsMenu(bool calledFromGame)
             }
             case MenuSettingsIndex::MOPT_BOX_ART:
             {
-                label = "Box art in list";
+                label = g_settings_visibility[MOPT_BOX_ART] > 0 ? "Pictures in list" : "Box art in list";
 #if FRENS_GFX_MENU
                 value = working.lcd.menuHideArt ? "OFF" : "ON";
 #endif

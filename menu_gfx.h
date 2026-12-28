@@ -342,6 +342,15 @@ namespace MenuGfx
         const frens_pixel_t *palette;
         const uint8_t *pixels;
     };
+    // Moves a part of the picture, in flash as well: every frame is stored as the change from the
+    // one before and drawn over it in the frame buffer, so it needs no memory. Made by
+    // tools/mkpicture8.py --clip; the last frame's change leads back to the first.
+    struct Clip
+    {
+        uint8_t x, y, width, height; // the part of the picture
+        uint8_t frames, rate;        // rate: per second
+        const uint8_t *data;
+    };
     struct Credit
     {
         const char *what; // nullptr: another name for the one before
@@ -350,6 +359,7 @@ namespace MenuGfx
     struct Splash
     {
         const Picture8 *picture;
+        const Clip *clip; // nullptr: the picture stands still
         const char *title;
         const char *subtitle;
         const Credit *credits;
@@ -362,7 +372,22 @@ namespace MenuGfx
     // tick: frames since the start of the tune. The line under the title is drawn from the left, turns
     // up and explodes at SPLASH_BURST, the last chord. From SPLASH_FRAMES on only the title's colours move.
     constexpr int SPLASH_BURST = 216, SPLASH_FRAMES = SPLASH_BURST + 90;
-    void drawSplash(const Splash &s, int tick = SPLASH_FRAMES, bool all = true);
+    enum class SplashPart : uint8_t
+    {
+        PAGE,  // everything, the picture with the clip's first frame
+        TEXT,  // the page without the picture
+        MOVING // what moves beside the picture
+    };
+    void drawSplash(const Splash &s, int tick = SPLASH_FRAMES, SplashPart part = SplashPart::PAGE);
+
+    // How far the clip is. Zeroed when the page is drawn
+    struct ClipState
+    {
+        uint32_t frame;    // counted on, it does not go back to 0
+        const uint8_t *at; // the change to the next one
+    };
+    // Draws the clip on the shown page, `us` after its start
+    void drawClip(const Splash &s, ClipState &state, uint32_t us);
 
     // ---- a screen of the application's own ------------------------------------------------
     // For a list that is not the rom browser, such as pico-neogeo's carousel. Between begin() and

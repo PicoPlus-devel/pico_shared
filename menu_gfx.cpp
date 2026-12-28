@@ -1503,6 +1503,7 @@ namespace MenuGfx
 
     // ---- the splash screen's animation: all of it follows from the tick, nothing is kept -----
 
+    constexpr int SPLASH_X = 6, SPLASH_Y = 8; // the picture
     constexpr int FIREWORK_ROWS = 72, KNEE_X = 270;
 
     static void dot(int x, int y, int size, frens_pixel_t c)
@@ -1613,12 +1614,78 @@ namespace MenuGfx
         burst(t - 26, 56, BANG_X - 92, BANG_Y - 2, 24, 12, 0, blue);
     }
 
-    void drawSplash(const Splash &s, int tick, bool all)
+    // A clip's frame is a row of steps through its part of the picture, left to right, top to
+    // bottom. A step is a byte, the kind in the upper two bits and the number of pixels less one
+    // in the others (63: a byte more to add, and again after 255):
+    //   0  they stay as they are
+    //   1  a palette index for each follows
+    //   2  they are copied from elsewhere in the part, the distance follows in two bytes
+    //   3  the same, the distance in one byte
+    // Ahead (> 0) is still the frame before, behind the new one: a scrolling picture moves over.
+    void drawClip(const Splash &s, ClipState &state, uint32_t us)
+    {
+        if (!s.clip)
+            return;
+        const Clip &c = *s.clip;
+        const int left = SPLASH_X + c.x, top = SPLASH_Y + c.y, w = c.width, size = c.width * c.height;
+        const uint32_t due = (uint32_t)((uint64_t)us * c.rate / 1000000);
+        while (state.frame < due)
+        {
+            if (state.frame % c.frames == 0)
+                state.at = c.data;
+            const uint8_t *in = state.at;
+            for (int i = 0; i < size;)
+            {
+                const uint8_t kind = *in >> 6;
+                int n = *in++ & 63;
+                if (n == 63)
+                    do
+                        n += *in;
+                    while (*in++ == 255);
+                n++;
+                int from = 0;
+                if (kind == 2)
+                {
+                    from = (int16_t)(in[0] | in[1] << 8);
+                    in += 2;
+                }
+                else if (kind == 3)
+                    from = (int8_t)*in++;
+                while (n > 0)
+                {
+                    const int x = i % w, y = i / w;
+                    int m = w - x < n ? w - x : n; // up to the end of the row
+                    if (kind)
+                    {
+                        frens_pixel_t *d = s_line(top + y) + left + x;
+                        if (kind == 1)
+                            for (int k = 0; k < m; k++)
+                                d[k] = s.picture->palette[*in++];
+                        else
+                        {
+                            const int j = i + from, sx = j % w;
+                            if (w - sx < m)
+                                m = w - sx;
+                            const frens_pixel_t *o = s_line(top + j / w) + left + sx;
+                            for (int k = 0; k < m; k++)
+                                d[k] = o[k];
+                        }
+                    }
+                    i += m;
+                    n -= m;
+                }
+            }
+            state.at = in;
+            state.frame++;
+        }
+    }
+
+    void drawSplash(const Splash &s, int tick, SplashPart part)
     {
         const frens_pixel_t *ink = themes[0].ink; // the picture is dark, whatever the theme
         const Picture8 &p = *s.picture;
-        const int px = 6, py = 8, x0 = px + p.width + 6, x1 = WIDTH - 3;
-        const int rows = all ? HEIGHT : tick <= SPLASH_FRAMES ? FIREWORK_ROWS : py + 16; // the title goes on
+        const int px = SPLASH_X, py = SPLASH_Y, x0 = px + p.width + 6, x1 = WIDTH - 3;
+        const int rows = part != SplashPart::MOVING ? HEIGHT : tick <= SPLASH_FRAMES ? FIREWORK_ROWS : py + 16; // the title goes on
         for (s_y = 0; s_y < rows; s_y++)
         {
             fill(0, WIDTH, ink[BG]);
@@ -1651,7 +1718,7 @@ namespace MenuGfx
             textCentre(px, py + p.height + 8, px + p.width, s.version, ink[STAR]);
             textCentre(0, HEIGHT - 12, WIDTH, s.link, ink[SOFT]);
             firework(tick);
-            copyLine(all ? 0 : x0 - 2, WIDTH, Paint::OPAQUE);
+            copyLine(part == SplashPart::PAGE ? 0 : x0 - 2, WIDTH, Paint::OPAQUE);
         }
     }
 

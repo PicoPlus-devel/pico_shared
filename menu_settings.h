@@ -52,7 +52,7 @@ enum MenuSettingsIndex {
     MOPT_DATE_TIME,       // Set the real-time clock (FRENS_RTC boards with the chip fitted). Rom browser only, see menu.cpp
     MOPT_TEAR_FREE,       // LCD (FRENS_LCD) only: tear-free display for apps that present their frames (display_sync.h). Listed under Screen Mode, see menu.cpp
     MOPT_REBOOT,          // Restart the board. The last option, always shown but not beside MOPT_REBOOT_TO_LOADER, see menu.cpp; -1 hides it
-    MOPT_BOX_ART,         // Graphical menu, rom browser only: box art beside the list or the list alone, see menu.cpp
+    MOPT_BOX_ART,         // Graphical menu: box art beside the list or the list alone. The rom browser offers it itself; 1 for a carousel
     MOPT_MENU_TUNE,       // Graphical menu: the tune with the splash screen, see menu.cpp
     MOPT_MENU_CLICKS,     // Graphical menu: a click when a button is pressed, see menu.cpp
     MOPT_SYSTEM_INFO,     // Graphical menu: version and memory. Always shown, before Date & time, see menu.cpp; -1 hides it
@@ -108,7 +108,7 @@ const char* const g_settings_descriptions[MOPT_COUNT] = {
     [MOPT_DATE_TIME]                 = "Set the date and time of the clock",
     [MOPT_TEAR_FREE]                 = "On: no tearing, but games can run slower",
     [MOPT_REBOOT]                    = "Restart the board",
-    [MOPT_BOX_ART]                   = "Off: the list uses the full width",
+    [MOPT_BOX_ART]                   = "Off: only the names, over the full width",
     [MOPT_MENU_TUNE]                 = "Plays with the splash screen",
     [MOPT_MENU_CLICKS]               = "A click when a button is pressed",
     [MOPT_SYSTEM_INFO]               = "Version, SD card, flash and PSRAM",

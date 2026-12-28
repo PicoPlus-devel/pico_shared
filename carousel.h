@@ -26,6 +26,8 @@
  * With the graphical menu (FRENS_GFX_MENU) it has the menu's theme and font
  * and makes the button clicks; the port adds arcade_ui.cpp as well, and opens
  * the settings menu when SELECT is pressed and let go alone, as its footer says.
+ * "Pictures in list" off in that menu ([MOPT_BOX_ART] = 1 in the port's table for
+ * the list) shows the games as rows of text, 17 at a time; LEFT/RIGHT move ten.
  *
  * The pictures come from tools/mkcarousel.py, a {width, height, pixels} array
  * of uint16_t in the canvas' format: CAROUSEL_PIC(name) picks the one of the
