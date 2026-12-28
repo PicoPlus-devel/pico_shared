@@ -125,7 +125,7 @@ namespace ArcadeUi
             return;
         shownSelect = select;
         char s[48];
-        snprintf(s, sizeof(s), "%s+START Settings%s", select, more);
+        snprintf(s, sizeof(s), "%s Settings%s", select, more);
         footer(s);
     }
 

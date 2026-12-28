@@ -614,7 +614,7 @@ void carouselRender(const CarouselPort &p)
                 if (counts)
                     snprintf(buf, sizeof(buf), "Starts in %d s", secsLeft(p.timeoutFrames));
                 char keys[40];
-                snprintf(keys, sizeof(keys), "%s Play  %s+START Settings", play, select);
+                snprintf(keys, sizeof(keys), "%s Play  %s Settings", play, select);
                 ArcadeUi::footer(keys, counts ? buf : nullptr, circle);
             }
         }

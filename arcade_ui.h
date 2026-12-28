@@ -43,7 +43,7 @@ namespace ArcadeUi
     void header(const char *name, const char *right = nullptr, int circle = 0);
     void footer(const char *help, const char *right = nullptr, int circle = 0);
 
-    // The bottom line of a page that stands: how the settings menu opens, with the name SELECT has
+    // The bottom line of a page that stands: SELECT opens the settings menu, with the name it has
     // on the connected controller, then `more`. Called every frame: it draws only when that name
     // changed, or after page().
     void settingsLine(const char *more = "");
