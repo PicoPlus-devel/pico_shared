@@ -107,14 +107,16 @@ static void compute_view(lcd_source_t *s, lcd_rect_t *d)
     s->lut = NULL;
     s->rowmap = rowmap;
 #if HSTX_ZOOM
-    // Only the magnified window is shown, centred, with black around it: HDMI shows the rest of
-    // the framebuffer there, which the LCD cannot put beside a scaled picture. Not while a
+    s->around = NULL;
+    // The magnified window, centred, and the rest of the framebuffer around it, as on HDMI. That
+    // rest (a bezel) is sent once, when the view is set: lcd_video_around_changed(). Not while a
     // rowmap is in use (flashstore.cpp): that keeps the normal layout.
     if (zoom_mode != HSTX_ZOOM_OFF && w == 320 && h == 240 && !frameStretch && !rowmap)
     {
         s->base = FRAMEBUFFER + ((int)zoom_win.y * 320 + zoom_win.x) * 2;
         s->w = (uint16_t)zoom_win.w;
         s->h = (uint16_t)zoom_win.h;
+        s->around = (const uint16_t *)FRAMEBUFFER;
         *d = (lcd_rect_t){(int16_t)((320 - zoom_w) / 2), (int16_t)((240 - zoom_h) / 2), zoom_w, zoom_h};
         return;
     }
@@ -449,6 +451,12 @@ bool hstx_setZoom(int mode, int x, int y, int w, int h)
     zoom_mode = mode;
     apply_view(false);
     return true;
+}
+
+void lcd_video_around_changed(void)
+{
+    if (zoom_mode != HSTX_ZOOM_OFF)
+        apply_view(false);
 }
 #endif
 

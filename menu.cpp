@@ -1600,6 +1600,15 @@ static bool showOverclockWarning(uint32_t targetMHz, vreg_voltage targetVoltage)
     return showWarningDialog("!! OVERCLOCK WARNING !!", lines, sizeof(lines) / sizeof(lines[0]));
 }
 
+#if FRENS_GFX_MENU && HW_CONFIG != 7 && HW_CONFIG != 16
+// Leaving the settings with a change that restarts the board
+static bool showRestartQuestion(bool inGame)
+{
+    const char *const lines[] = {"This change restarts the board.", inGame ? "Progress in the game is lost." : ""};
+    return showWarningDialog("Restart now?", lines, inGame ? 2 : 1);
+}
+#endif
+
 // --- Controller Test screen (Settings > Controller Test) -------------------
 // Shows a SNES-pad graphic that follows whichever input source was last
 // active, plus a status list of all sources. Reads the raw per-source globals
@@ -1624,9 +1633,16 @@ enum CtSource
     CT_SRC_USB1,
     CT_SRC_USB2,
     CT_SRC_WII,
+#if FRENS_GPIO_GAMEPAD
+    CT_SRC_BOARD, // the buttons of the board itself (PicoPocket)
+#endif
     CT_SRC_COUNT
 };
-static const char *const ctSrcNames[CT_SRC_COUNT] = {"GPIO1", "GPIO2", "USB1", "USB2", "Wii"};
+static const char *const ctSrcNames[CT_SRC_COUNT] = {"GPIO1", "GPIO2", "USB1", "USB2", "Wii",
+#if FRENS_GPIO_GAMEPAD
+                                                     "Board"
+#endif
+};
 
 // io::GamePadState::Button -> canonical SNES serial order
 static uint16_t ctFromUsb(uint32_t b)
@@ -1647,6 +1663,16 @@ static uint16_t ctFromUsb(uint32_t b)
     if (b & B::R) v |= 1u << 11;
     return v;
 }
+
+#if FRENS_GPIO_GAMEPAD
+// The board's own buttons, as a NES pad has them: A where a SNES pad has B, and B where it has Y
+static uint16_t ctFromBoard(uint32_t b)
+{
+    using B = io::GamePadState::Button;
+    const uint16_t ab = (b & B::A ? 1u << 0 : 0) | (b & B::B ? 1u << 1 : 0);
+    return ctFromUsb(b & ~(uint32_t)(B::A | B::B)) | ab;
+}
+#endif
 
 #if WII_PIN_SDA >= 0 and WII_PIN_SCL >= 0
 // wiipad_read() layout (bit0=A 1=B ... 8=X 9=Y) -> canonical: swap A/B and
@@ -1678,6 +1704,9 @@ static uint16_t ctSampleSources(uint16_t cur[CT_SRC_COUNT])
 #if WII_PIN_SDA >= 0 and WII_PIN_SCL >= 0
     cur[CT_SRC_WII] = ctFromWii(wiipad_read());
 #endif
+#if FRENS_GPIO_GAMEPAD
+    cur[CT_SRC_BOARD] = ctFromBoard(io::readGpioGamePad());
+#endif
     uint16_t merged = 0;
     for (int i = 0; i < CT_SRC_COUNT; i++)
     {
@@ -1695,6 +1724,10 @@ static const char *ctUsbStatus(int idx)
     }
     return gp.GamePadName ? gp.GamePadName : "connected";
 }
+
+#if FRENS_GPIO_GAMEPAD
+static const char ctBoardButtons[] = "built-in buttons";
+#endif
 
 struct CtButton
 {
@@ -1741,6 +1774,10 @@ static uint8_t ctSourceType(int src)
 #if NES_PIN_CLK_1 != -1
     case CT_SRC_GPIO2:
         return nespad_padtype[1];
+#endif
+#if FRENS_GPIO_GAMEPAD
+    case CT_SRC_BOARD:
+        return NESPAD_TYPE_NES;
 #endif
     default:
         return NESPAD_TYPE_SNES;
@@ -1832,11 +1869,18 @@ static void __attribute__((noinline)) gfxControllerTest(const uint16_t cur[CT_SR
 #if WII_PIN_SDA >= 0 and WII_PIN_SCL >= 0
     add(CT_SRC_WII, wiipad_is_connected() ? "connected" : "not detected");
 #endif
+#if FRENS_GPIO_GAMEPAD
+    add(CT_SRC_BOARD, ctBoardButtons);
+#endif
     if (active >= 0)
     {
         const bool port = active == CT_SRC_GPIO1 || active == CT_SRC_GPIO2;
         snprintf(testing, sizeof(testing), "%s: %s", ctSrcNames[active],
-                 port ? ctPadTypeName(padType) : active == CT_SRC_WII ? "Wii Classic" : ctUsbStatus(active - CT_SRC_USB1));
+                 port ? ctPadTypeName(padType)
+#if FRENS_GPIO_GAMEPAD
+                 : active == CT_SRC_BOARD ? ctBoardButtons
+#endif
+                 : active == CT_SRC_WII ? "Wii Classic" : ctUsbStatus(active - CT_SRC_USB1));
         t.testing = testing;
         t.down = cur[active];
         if (port && padType == NESPAD_TYPE_UNKNOWN)
@@ -1936,6 +1980,11 @@ static void showControllerTestScreen()
             case CT_SRC_USB2:
                 snprintf(line, sizeof(line), "Testing: %s %s", ctSrcNames[active], ctUsbStatus(active - CT_SRC_USB1));
                 break;
+#if FRENS_GPIO_GAMEPAD
+            case CT_SRC_BOARD:
+                snprintf(line, sizeof(line), "Testing: %s", ctBoardButtons);
+                break;
+#endif
             default:
                 snprintf(line, sizeof(line), "Testing: Wii Classic");
                 break;
@@ -1990,6 +2039,9 @@ static void showControllerTestScreen()
         ctDrawSourceRow(row++, CT_SRC_USB2, active, ctUsbStatus(1));
 #if WII_PIN_SDA >= 0 and WII_PIN_SCL >= 0
         ctDrawSourceRow(row++, CT_SRC_WII, active, wiipad_is_connected() ? "connected" : "not detected");
+#endif
+#if FRENS_GPIO_GAMEPAD
+        ctDrawSourceRow(row++, CT_SRC_BOARD, active, ctBoardButtons);
 #endif
 
         if (active == CT_SRC_GPIO1 || active == CT_SRC_GPIO2)
@@ -2381,6 +2433,17 @@ static void gfxPlayTune(introtune::Tune *tune)
     }
 #endif
 #if FRENS_LCD && !EXT_AUDIO_IS_ENABLED && PWM_AUDIO_IS_ENABLED
+#if PWM_AUDIO_PIN_R < 0
+    // A click by itself, at once: the speaker gets no duty cycle between the clicks. Silence would
+    // hold it at half, which hums softly.
+    if (!tune)
+    {
+        while (!s_click.done())
+            pwm_audio_push_level(s_click.nextLevel());
+        pwm_audio_play_levels();
+        return;
+    }
+#endif
     // The PWM speaker is the only output (PicoPocket) and audioFreeSamples() does not know its
     // ring: it would hand over more than is played, and pwm_audio_push() drops the rest. Filled
     // to just below the level where that starts, as volumetune.cpp does.
@@ -5313,11 +5376,14 @@ static MenuGfx::Setting gfxSetting(int option, const char *label, const char *va
 // The texts of the panel and what part of the list it shows. selected -1: the buttons.
 static void __attribute__((noinline)) gfxSettings(MenuGfx::Settings &panel, const int *options, int count, int selected, int button, bool changed, const struct settings &working)
 {
-    static const char *const buttonHelp[] = {"Keep the changes", "Leave without the changes", "Set everything back to the defaults"};
+    static const char *const buttonHelp[] = {"Take back what was changed since the settings were opened", "Set everything back to the defaults"};
     static char keys[56]; // the panel keeps a pointer
+    int n;
     const int option = selected < 0 ? -1 : options[selected];
     char ok[2], back[2];
     bool heading = false;
+    // The changes are saved when the settings are closed
+    const char *const leave = changed ? "Save" : "Back";
 
     getButtonLabels(ok, back);
     panel.title = "Settings";
@@ -5341,8 +5407,8 @@ static void __attribute__((noinline)) gfxSettings(MenuGfx::Settings &panel, cons
 
     if (option < 0)
     {
-        panel.help = buttonHelp[button];
-        snprintf(keys, sizeof(keys), "<> Choose  %s Confirm  %s Back", ok, back);
+        panel.help = button || changed ? buttonHelp[button] : "Nothing was changed";
+        snprintf(keys, sizeof(keys), "<> Choose  %s Confirm  %s %s", ok, back, leave);
     }
     else
     {
@@ -5355,11 +5421,13 @@ static void __attribute__((noinline)) gfxSettings(MenuGfx::Settings &panel, cons
 #endif
                                                  : g_settings_descriptions[option];
         if (settingIsAction(option))
-            snprintf(keys, sizeof(keys), "%s Select  %s Back  %s Save", ok, back, getSelectLabel());
+            n = snprintf(keys, sizeof(keys), "%s Select  %s %s", ok, back, leave);
         else if (option == MOPT_FDS_DISK_SWAP || option == MOPT_DISK)
-            snprintf(keys, sizeof(keys), "<> Choose  %s Select  %s Back", ok, back);
+            n = snprintf(keys, sizeof(keys), "<> Choose  %s Select  %s %s", ok, back, leave);
         else
-            snprintf(keys, sizeof(keys), "<> Change  %s Back  %s Save", back, getSelectLabel());
+            n = snprintf(keys, sizeof(keys), "<> Change  %s %s", back, leave);
+        if (changed) // SELECT goes to that button
+            snprintf(keys + n, sizeof(keys) - n, "  %s Undo", getSelectLabel());
     }
     panel.keys = keys;
     panel.rows = MenuGfx::settingsRows(panel);
@@ -5489,9 +5557,16 @@ int showSettingsMenu(bool calledFromGame)
     // visibleCount+1: SAVE
     // visibleCount+2: CANCEL
     // visibleCount+3: DEFAULT
-    int visibleIndices[MOPT_COUNT + MENU_MAX_EMULATOR_OPTIONS];
+    // Not on the stack: it is 4 KB, with the file list above this and FatFs below.
+    struct Lists
+    {
+        int visibleIndices[MOPT_COUNT + MENU_MAX_EMULATOR_OPTIONS];
+        int emuChoice[MENU_MAX_EMULATOR_OPTIONS];
+    };
+    Lists *const lists = (Lists *)Frens::f_malloc(sizeof(Lists));
+    int *const visibleIndices = lists->visibleIndices;
     // The emulator's own settings, edited here and handed back on SAVE
-    int emuChoice[MENU_MAX_EMULATOR_OPTIONS];
+    int *const emuChoice = lists->emuChoice;
     for (int k = 0; k < s_emuOptionCount; ++k)
     {
         emuChoice[k] = emuOptionInEffect(k);
@@ -5733,6 +5808,11 @@ int showSettingsMenu(bool calledFromGame)
     int  actionSubSelect     = 0;                   // 0=SAVE, 1=CANCEL, 2=DEFAULT
     exitMenu = false;
     bool applySettings = false; // true when SAVE, false when CANCEL
+#if FRENS_GFX_MENU
+    // The graphical settings have no SAVE: leaving them saves what was changed, in one go. What
+    // restarts the board waits until that is done.
+    int restartWith = -1; // MOPT_REBOOT, MOPT_ENTER_BOOTSEL_MODE or MOPT_REBOOT_TO_LOADER
+#endif
     bool mediaChanged = false;  // a PC wrote to the card in USB drive mode
     auto isColorOption = [](int opt)
     {
@@ -6178,8 +6258,10 @@ int showSettingsMenu(bool calledFromGame)
                 label = "Border Mode";
                 if (FrensSettings::getEmulatorType() == FrensSettings::emulators::NGP)
                 {
-                    // No random borders: the console, or the bezel of the game
-                    value = working.flags.borderMode == FrensSettings::DEFAULTBORDER ? "Neo Geo Pocket Console" : "Game-Specific";
+                    // No random borders: the console, the bezel of the game, or none
+                    value = working.flags.borderMode == FrensSettings::DEFAULTBORDER ? "Neo Geo Pocket Console"
+                            : working.flags.borderMode == FrensSettings::NOBORDER    ? "Off"
+                                                                                     : "Game-Specific";
                     break;
                 }
                 switch (working.flags.borderMode)
@@ -6192,6 +6274,9 @@ int showSettingsMenu(bool calledFromGame)
                     break;
                 case FrensSettings::THEMEDBORDER:
                     value = "Game-Specific";
+                    break;
+                case FrensSettings::NOBORDER:
+                    value = "Off";
                     break;
                 default:
                     value = "?";
@@ -6590,6 +6675,10 @@ int showSettingsMenu(bool calledFromGame)
         {
             settingsChanged = emuChoice[k] != emuOptionInEffect(k);
         }
+#if FRENS_GFX_MENU
+        if (graphic && !onActionRow) // where that row starts: UNDO, or DEFAULT when nothing was changed
+            actionSubSelect = settingsChanged ? 0 : 1;
+#endif
         redraw();
         DWORD pad;
         RomSelect_PadState(&pad);
@@ -6628,8 +6717,11 @@ int showSettingsMenu(bool calledFromGame)
 
             if (pad & SELECT)
             {
-                // shortcut: jump straight to SAVE on the action row
+                // shortcut: jump straight to SAVE on the action row (graphical: UNDO or DEFAULT)
                 onActionRow = true;
+#if FRENS_GFX_MENU
+                if (!graphic)
+#endif
                 actionSubSelect = 0;
             }
             else if (pad & UP)
@@ -6686,11 +6778,24 @@ int showSettingsMenu(bool calledFromGame)
                 // LEFT/RIGHT on the action row cycles sub-selection
                 if (onActionRow && (pad & (LEFT | RIGHT)))
                 {
+#if FRENS_GFX_MENU
+                    const int buttons = graphic ? 2 : 3;
+#else
+                    constexpr int buttons = 3;
+#endif
                     if (pad & RIGHT)
-                        actionSubSelect = (actionSubSelect + 1) % 3;
+                        actionSubSelect = (actionSubSelect + 1) % buttons;
                     else
-                        actionSubSelect = (actionSubSelect + 2) % 3;
+                        actionSubSelect = (actionSubSelect + buttons - 1) % buttons;
                 }
+#if FRENS_GFX_MENU
+                else if (graphic && settingsChanged && (pad & A) &&
+                         ((optIndex == MOPT_REBOOT && rebootNow) || optIndex == MOPT_ENTER_BOOTSEL_MODE || optIndex == MOPT_REBOOT_TO_LOADER))
+                {
+                    restartWith = optIndex;
+                    exitMenu = true;
+                }
+#endif
                 else if (optIndex != -1)
                 {
                     if (optIndex == MOPT_REBOOT && pad & A)
@@ -6973,19 +7078,12 @@ int showSettingsMenu(bool calledFromGame)
                     }
                     case MOPT_BORDER_MODE:
                     {
-                        if (FrensSettings::getEmulatorType() == FrensSettings::emulators::NGP)
+                        int mode = working.flags.borderMode;
+                        do
                         {
-                            working.flags.borderMode = working.flags.borderMode == FrensSettings::DEFAULTBORDER ? FrensSettings::THEMEDBORDER : FrensSettings::DEFAULTBORDER;
-                            break;
-                        }
-                        if (right)
-                        {
-                            working.flags.borderMode = (working.flags.borderMode + 1) % 3;
-                        }
-                        else
-                        {
-                            working.flags.borderMode = (working.flags.borderMode == 0 ? 2 : working.flags.borderMode - 1);
-                        }
+                            mode = (mode + (right ? 1 : FrensSettings::NOBORDER)) % (FrensSettings::NOBORDER + 1);
+                        } while (mode == FrensSettings::RANDOMBORDER && FrensSettings::getEmulatorType() == FrensSettings::emulators::NGP);
+                        working.flags.borderMode = mode;
                         break;
                     }
                     case MOPT_FRAMESKIP:
@@ -7175,7 +7273,24 @@ int showSettingsMenu(bool calledFromGame)
             {
                 if (onActionRow)
                 {
+#if FRENS_GFX_MENU
+                    if (graphic && actionSubSelect == 0) // UNDO
+                    {
+                        memcpy(&working, &settings, sizeof(settings));
+                        workingPsramOff = psramOffInFlash;
+                        for (int k = 0; k < s_emuOptionCount; ++k)
+                            emuChoice[k] = emuOptionInEffect(k);
+#if LCD_ST7789
+                        workingInvert = invertSaved;
+                        lcd_video_set_invert(workingInvert);
+#endif
+                        Frens::setVolume(working.volumeLevel);
+                        continue;
+                    }
+                    switch (graphic ? 2 : actionSubSelect)
+#else
                     switch (actionSubSelect)
+#endif
                     {
                     case 0: // SAVE
                         applySettings = true;
@@ -7198,7 +7313,7 @@ int showSettingsMenu(bool calledFromGame)
             }
             else if (pad & B)
             {
-                // B acts like cancel
+                // B acts like cancel (the graphical settings save, below)
                 applySettings = false;
                 exitMenu = true;
             }
@@ -7216,7 +7331,34 @@ int showSettingsMenu(bool calledFromGame)
             break;
         }
     }
+#if HW_CONFIG != 7 && HW_CONFIG != 16
+    bool mayRestart = true;
+#endif
+#if FRENS_GFX_MENU
+    if (graphic)
+    {
+        applySettings = settingsChanged;
+#if HW_CONFIG != 7 && HW_CONFIG != 16
+        // Saving that restarts the board (below) is asked for first, unless Overclock's own warning
+        // comes or Reboot was chosen. Nobody is there to answer when the screensaver ends the settings.
+        const bool highClock = working.flags.overclock || working.flags.useFM;
+        const bool clockChanged = clock_get_hz(clk_sys) / 1000 != (highClock ? Frens::getMaxFreqKHz() : Frens::getMinFreqKHz());
+        const bool psramChanged = workingPsramOff != psramOffInFlash;
+        const bool warned = working.flags.overclock && !settings.flags.overclock && Frens::getMaxFreqKHz() > OVERCLOCK_WARN_KHZ;
+        if (settingsChanged && restartWith != MOPT_REBOOT && (psramChanged || clockChanged) &&
+            (rval == 2 || ((psramChanged || !warned) && !showRestartQuestion(calledFromGame))))
+        {
+            working.flags.overclock = settings.flags.overclock;
+            working.flags.useFM = settings.flags.useFM;
+            workingPsramOff = psramOffInFlash;
+            mayRestart = false; // the other changes are kept
+        }
+#endif
+    }
+    if (applySettings && (graphic || rval == 0 || rval == 5))
+#else
     if (applySettings && (rval == 0 || rval == 5))
+#endif
     {
 #if HW_CONFIG != 7 && HW_CONFIG != 16
         // Enabling overclock (OFF->ON) boots into a higher clock. If that target
@@ -7262,7 +7404,7 @@ int showSettingsMenu(bool calledFromGame)
         const bool psramOffChanged = workingPsramOff != psramOffInFlash;
         // One write for both, so a save that changes both loses neither.
         const uint32_t options = psramOffChanged ? Frens::getFlashParamsOptions() ^ FLASHPARAM_OPT_DISABLE_PSRAM : Frens::getFlashParamsOptions();
-        if (liveKHz != targetKHz || psramOffChanged)
+        if (mayRestart && (liveKHz != targetKHz || psramOffChanged))
         {
             showLoadingScreen(liveKHz != targetKHz ? (highClock ? "Enabling overclock" : "Disabling overclock") : (workingPsramOff ? "Disabling PSRAM" : "Enabling PSRAM"), 60);
             if (Frens::writeFlashParamsToFlash(targetKHz, targetV, options) == false)
@@ -7272,6 +7414,15 @@ int showSettingsMenu(bool calledFromGame)
         }
 #endif
     }
+#if FRENS_GFX_MENU
+    // Do not return
+    if (restartWith == MOPT_REBOOT)
+        Frens::reboot();
+    if (restartWith == MOPT_ENTER_BOOTSEL_MODE)
+        reset_usb_boot(0, 0);
+    if (restartWith == MOPT_REBOOT_TO_LOADER)
+        Frens::rebootToBootloader();
+#endif
     // A PC wrote to the card while in USB drive mode, so the rom list on screen
     // is out of date. rval 1 is what makes the browser re-run romlister.list()
     // for the current directory. Done after the commit block above so pending
@@ -7286,6 +7437,7 @@ int showSettingsMenu(bool calledFromGame)
     if (lcd_video_get_invert() != invertKeep)
         lcd_video_set_invert(invertKeep);
 #endif
+    Frens::f_free(lists);
     Frens::f_free(workingDyn);
     // restore contents of swap file back to altScreenbuffer when not nullptr
     if (calledFromGame)
@@ -8090,6 +8242,37 @@ static __attribute__((noinline)) void attractStartRandomRom(char *errorMessage, 
 }
 #endif
 
+#if PICO_RP2350
+// Play the highlighted WAV file, or stop it when it is playing. Not inlined: the path would stay on
+// the stack of menu(), below everything that is opened from the list.
+static void __attribute__((noinline)) playOrStopWav(const char *dir, const char *file)
+{
+    char fullWavPath[FF_MAX_LFN];
+    snprintf(fullWavPath, sizeof(fullWavPath), "%s/%s", dir, file);
+
+    // If same track is already playing, stop it; else start new track
+    if (wavplayer::isPlaying() && isLastWavPath(fullWavPath))
+    {
+        printf("Stopping WAV playback: %s\n", fullWavPath);
+        wavplayer::reset();
+        setLastWavPath(nullptr);
+        return;
+    }
+    printf("Playing WAV file: %s\n", fullWavPath);
+    wavplayer::reset();
+    if (wavplayer::use_file(fullWavPath))
+    {
+        Frens::setVolume(settings.volumeLevel);
+        wavplayer::resume();
+        setLastWavPath(fullWavPath);
+    }
+    else
+    {
+        printf("Error opening WAV file: %s\n", fullWavPath);
+    }
+}
+#endif
+
 void menu(const char *title, char *errorMessage, bool isFatal, bool showSplash, const char *allowedExtensions, char *rompath)
 {
     FRESULT fr;
@@ -8097,7 +8280,7 @@ void menu(const char *title, char *errorMessage, bool isFatal, bool showSplash, 
     // whole menu, on a 3 KB stack. File access goes through helpers that take
     // their FIL off the heap.
     DWORD PAD1_Latch;
-    char curdir[FF_MAX_LFN];
+    char *curdir = nullptr; // FF_MAX_LFN bytes, not on the stack
     auto clockFreq = clock_get_hz(clk_sys) / 1000; // in kHz
 #if !PICO_RP2350
     EXT_AUDIO_DISABLE();
@@ -8183,6 +8366,7 @@ void menu(const char *title, char *errorMessage, bool isFatal, bool showSplash, 
     // the error handling above, which can call DisplayFatalError and never
     // return. Feature degrades gracefully when it cannot be allocated.
     recentLaunchPath = (char *)Frens::f_malloc(RECENTGAMES_MAXPATH);
+    curdir = (char *)Frens::f_malloc(FF_MAX_LFN);
     if (recentLaunchPath)
     {
         recentLaunchPath[0] = 0;
@@ -8583,7 +8767,7 @@ void menu(const char *title, char *errorMessage, bool isFatal, bool showSplash, 
                     showLoadingScreen("Metadata loading...");
                     //}
                     // romlister.ClearMemory();
-                    fr = f_getcwd(curdir, sizeof(curdir)); // f_getcwd(curdir, sizeof(curdir));
+                    fr = f_getcwd(curdir, FF_MAX_LFN);
                     FSIZE_t romsize = 0;
                     // printf("Current dir: %s\n", curdir);
                     uint32_t crc = GetCRCOfRomFile(curdir, selectedRomOrFolder, rompath, romsize);
@@ -8632,7 +8816,7 @@ void menu(const char *title, char *errorMessage, bool isFatal, bool showSplash, 
                     setLastWavPath(nullptr);
 #endif
                     showLoadingScreen();
-                    fr = f_getcwd(curdir, sizeof(curdir)); // f_getcwd(curdir, sizeof(curdir));
+                    fr = f_getcwd(curdir, FF_MAX_LFN);
                     printf("Current dir: %s\n", curdir);
                     if (startRom(curdir, selectedRomOrFolder, rompath))
                     {
@@ -8647,33 +8831,8 @@ void menu(const char *title, char *errorMessage, bool isFatal, bool showSplash, 
             else if (((PAD1_Latch & A) == A || (PAD1_Latch & START) == START) && selectedRomOrFolder && isWav)
             {
 #if PICO_RP2350
-                // Build full path of highlighted WAV
-                fr = f_getcwd(curdir, sizeof(curdir));
-                char fullWavPath[FF_MAX_LFN];
-                snprintf(fullWavPath, sizeof(fullWavPath), "%s/%s", curdir, selectedRomOrFolder);
-
-                // If same track is already playing, stop it; else start new track
-                if (wavplayer::isPlaying() && isLastWavPath(fullWavPath))
-                {
-                    printf("Stopping WAV playback: %s\n", fullWavPath);
-                    wavplayer::reset();
-                    setLastWavPath(nullptr);
-                }
-                else
-                {
-                    printf("Playing WAV file: %s\n", fullWavPath);
-                    wavplayer::reset();
-                    if (wavplayer::use_file(fullWavPath))
-                    {
-                        Frens::setVolume(settings.volumeLevel);
-                        wavplayer::resume();
-                        setLastWavPath(fullWavPath);
-                    }
-                    else
-                    {
-                        printf("Error opening WAV file: %s\n", fullWavPath);
-                    }
-                }
+                fr = f_getcwd(curdir, FF_MAX_LFN);
+                playOrStopWav(curdir, selectedRomOrFolder);
 #endif
             }
         }
@@ -8753,6 +8912,7 @@ void menu(const char *title, char *errorMessage, bool isFatal, bool showSplash, 
     setLastWavPath(nullptr);
 #endif
     Frens::f_free(recentLaunchPath);
+    Frens::f_free(curdir);
     recentLaunchPath = nullptr;
     // Frens::f_free(buffer);
 

@@ -158,6 +158,24 @@ static void __not_in_flash_func(zero16)(uint16_t *p, int n)
         v[i] = 0;
 }
 
+// n pixels of page x from row y on, outside the view: black, or the picture around it
+static void __not_in_flash_func(outside)(uint16_t *p, int x, int y, int n)
+{
+#if HSTX_ZOOM
+    if (vs.around)
+    {
+        const uint16_t *s = vs.around + y * ILI9341_WIDTH + x;
+        for (int i = 0; i < n; i++, s += ILI9341_WIDTH)
+            p[i] = c555(*s);
+        return;
+    }
+#else
+    (void)x;
+    (void)y;
+#endif
+    zero16(p, n);
+}
+
 static bool rect_clip(lcd_rect_t *r)
 {
     int x0 = r->x, y0 = r->y, x1 = r->x + r->w, y1 = r->y + r->h;
@@ -574,7 +592,7 @@ static void __not_in_flash_func(page_generic)(uint16_t *o, int k)
     const int x = page_x(k);
     if (x < vd.x || x >= vd.x + vd.w)
     {
-        zero16(o, h);
+        outside(o, x, send_y0, h);
         return;
     }
     const int c = pmap[x - vd.x];
@@ -582,7 +600,7 @@ static void __not_in_flash_func(page_generic)(uint16_t *o, int k)
     int yb = send_y0 + h < vd.y + vd.h ? send_y0 + h : vd.y + vd.h;
     if (yb < ya)
         yb = ya;
-    zero16(o, ya - send_y0);
+    outside(o, x, send_y0, ya - send_y0);
     uint16_t *q = o + (ya - send_y0);
     const int16_t *rm = rmap + (ya - vd.y);
     const int n = yb - ya;
@@ -655,7 +673,7 @@ static void __not_in_flash_func(page_generic)(uint16_t *o, int k)
             for (int j = 0; j < n; j++)
                 q[j] = rm[j] < 0 ? 0 : col[rm[j] * stride];
     }
-    zero16(q + n, send_y0 + h - yb);
+    outside(q + n, x, yb, send_y0 + h - yb);
 }
 
 static void __not_in_flash_func(fill_block)(uint16_t *out, int k0, int n)

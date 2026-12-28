@@ -297,7 +297,7 @@ int main(int argc, char **argv)
     Settings s = {};
     s.title = "Settings";
     s.note = "HDMI";
-    s.keys = "<> Change  B Back  SELECT Save";
+    s.keys = "<> Change  B Save  SELECT Undo";
     s.count = sizeof(inGame) / sizeof(inGame[0]);
     auto picture = [&]() {
         memset(fb, 0, sizeof(fb));
@@ -317,7 +317,7 @@ int main(int argc, char **argv)
         const char *help;
     } const steps[] = {{"settings-game", 6, 0, 0, "Colors used to draw the game"},
                        {"settings-game-switch", 12, 6, 0, "Enable rapid fire for this button"},
-                       {"settings-game-save", -1, 6, 0, "Keep the changes"}};
+                       {"settings-game-undo", -1, 6, 0, "Take back what was changed since the settings were opened"}};
     picture();
     glassArea(x0, y0, x1, y1);
     const std::vector<frens_pixel_t> dark(&fb[0][0], &fb[0][0] + WIDTH * HEIGHT);

@@ -165,7 +165,8 @@ void menuSetStreamedExtensions(const char *extensions);
 // Optional settings of the emulator's own (the C64's fast disk load and joystick port,
 // say), listed in the settings menu after the shared ones, before Controller Test. Null
 // unless an emulator registers them. As with the shared settings the menu edits a copy:
-// set() is called for every option on SAVE only, CANCEL discards the changes and DEFAULT
+// set() is called for every option on SAVE only (graphical menu: when the settings are closed
+// with something changed), CANCEL or UNDO discards the changes and DEFAULT
 // selects default_choice. Keeping them is up to the emulator (a file of its own), so
 // struct settings - and every emulator's saved settings file - stay as they are.
 struct MenuEmulatorOption

@@ -1042,8 +1042,8 @@ namespace MenuGfx
         uint8_t helpLen[HELP_LINES];
         const int helpLines = wrapHelp(s, helpStart, helpLen), foot = y1 - settingsFoot(s, helpLines);
         const int body = y0 + SET_HEAD, end = body + s.rows * SET_ROW, in0 = x0 + 8, in1 = x1 - 10;
-        const char *const buttons[3] = {s.changed ? "SAVE*" : "SAVE", "CANCEL", "DEFAULT"};
-        const int w = 66, gap = (x1 - x0 - 3 * w) / 4, help = foot + buttonsHeight(s);
+        static const char *const buttons[] = {"UNDO", "DEFAULT"};
+        const int w = 66, gap = (x1 - x0 - 2 * w) / 3, help = foot + buttonsHeight(s);
         const char *const second = secondKeys(s);
 
         for (int row = s.count - s.first; row < s.rows; row++)
@@ -1059,12 +1059,12 @@ namespace MenuGfx
             if (s.button == NO_BUTTONS)
                 rect(in0, foot + 1, in1, 1, ink[LINE]);
             else
-                for (int i = 0; i < 3; i++)
+                for (int i = 0; i < 2; i++)
                 {
                     const int bx = x0 + gap + i * (w + gap);
                     const bool on = s.selected < 0 && s.button == i;
                     frame(bx, foot + 2, bx + w, 14, 2, on ? ink[ACCENT] : ink[LINE], on ? ink[ACCENT] : ink[PANEL]);
-                    textCentre(bx, foot + 5, bx + w, buttons[i], on ? ink[ON_ACCENT] : ink[TEXT]);
+                    textCentre(bx, foot + 5, bx + w, buttons[i], on ? ink[ON_ACCENT] : i || s.changed ? ink[TEXT] : ink[LINE]);
                 }
             for (int i = 0; i < helpLines; i++)
                 if (inRow(help + 9 * i, FONT_CHAR_HEIGHT))

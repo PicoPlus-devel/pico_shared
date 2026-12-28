@@ -30,7 +30,7 @@ namespace Frens {
 
 	private:
 		bool IsextensionAllowed(char *filename);
-		char directoryname[FF_MAX_LFN];
+		char *directoryname = nullptr; // FF_MAX_LFN bytes on the heap: the object is on the stack
 		const char *allowedExtensions;
 		int length;
 		size_t max_entries;

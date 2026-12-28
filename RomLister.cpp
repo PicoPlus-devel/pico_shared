@@ -33,6 +33,8 @@ namespace Frens
 		pFile = (FILINFO *)Frens::f_malloc(sizeof(FILINFO));
 		pDir = (DIR *)Frens::f_malloc(sizeof(DIR));
 		pTemp = (RomEntry *)Frens::f_malloc(sizeof(RomEntry));
+		directoryname = (char *)Frens::f_malloc(FF_MAX_LFN);
+		directoryname[0] = '\0';
 	}
 
 	RomLister::~RomLister()
@@ -53,6 +55,7 @@ namespace Frens
 		Frens::f_free(pFile);
 		Frens::f_free(pDir);
 		Frens::f_free(pTemp);
+		Frens::f_free(directoryname);
 	}
 
 	RomLister::RomEntry *RomLister::GetEntries()
@@ -108,8 +111,8 @@ namespace Frens
 		FRESULT fr;
 		numberOfEntries = 0;
 		// safer copy
-		strncpy(directoryname, directoryName, sizeof(directoryname) - 1);
-		directoryname[sizeof(directoryname) - 1] = '\0';
+		strncpy(directoryname, directoryName, FF_MAX_LFN - 1);
+		directoryname[FF_MAX_LFN - 1] = '\0';
 
 		// Fix: real empty check (old code compared pointer)
 		if (directoryname[0] == '\0')

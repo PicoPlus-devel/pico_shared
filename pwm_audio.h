@@ -19,7 +19,9 @@
  * When no samples arrive (menu, pause) the stereo jack holds the last value. A single
  * speaker (PWM_AUDIO_PIN_R < 0, the PicoPocket's) gets no duty cycle while nothing plays:
  * its output ramps down to 0, and back up to the sound's level before playback starts
- * again, along a 93 ms S-curve each way, so that neither pops.
+ * again, along a 93 ms S-curve each way, so that neither pops. A short sound can start and
+ * end at 0 instead (pwm_audio_push_level(), the menu's click): no ramps, and no duty cycle
+ * before or after it.
  *
  * Volume: pwm_audio_set_volume() takes the Volume setting (settings.volumeLevel,
  * -63..+23 in dB steps, the scale of the Fruit Jam DAC). Level 16, the default,
@@ -50,6 +52,12 @@ uint32_t pwm_audio_queued_frames(void);
 void pwm_audio_init(uint32_t sample_rate);
 /* Signed 16-bit samples. Safe from either core, one producer at a time. */
 void pwm_audio_push(int left, int right);
+#if PWM_AUDIO_PIN_R < 0
+/* One speaker: a sample of a short sound that rests at 0, 0 (off) .. 65535, and the start of
+   that sound, as soon as the speaker is off. Other samples are dropped until it has ended. */
+void pwm_audio_push_level(uint32_t level);
+void pwm_audio_play_levels(void);
+#endif
 /* Volume in dB steps, -63 (silent) .. +23; 16 = the output's original level.
    May be called before pwm_audio_init(). */
 void pwm_audio_set_volume(int level);

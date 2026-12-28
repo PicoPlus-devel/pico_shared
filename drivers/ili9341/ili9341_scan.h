@@ -49,6 +49,9 @@ typedef struct
     uint8_t fmt;           // lcd_fmt_t
     const uint16_t *lut;   // LCD_FMT_IDX8: 256 RGB565 colours
     const int16_t *rowmap; // optional: source row shown for each source row, -1 = black
+#if HSTX_ZOOM
+    const uint16_t *around; // optional: a 320x240 RGB555 picture, shown outside dst instead of black
+#endif
 } lcd_source_t;
 
 typedef enum
@@ -97,7 +100,8 @@ void lcd_scan_resume(void);
 
 // What to show: src scaled into dst: the nearest source pixel when enlarged, two source pixels
 // blended per row and column when made smaller (IDX8 too, after its lut). Takes effect at the
-// next send. The part of the screen outside dst is cleared to black by one full-screen send.
+// next send. The part of the screen outside dst is cleared to black by one full-screen send
+// (HSTX_ZOOM: or painted with src->around, which is only read then).
 void lcd_scan_set_view(const lcd_source_t *src, const lcd_rect_t *dst);
 // As lcd_scan_set_view, and returns once no send reads the old view any more.
 void lcd_scan_set_view_sync(const lcd_source_t *src, const lcd_rect_t *dst);

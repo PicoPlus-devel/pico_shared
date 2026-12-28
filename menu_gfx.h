@@ -231,8 +231,8 @@ namespace MenuGfx
         int count, first; // rows, headings included; the one at the top
         int rows;         // on a page: settingsRows()
         int selected;     // -1: the buttons at the bottom
-        int button;       // the one selected there: SAVE, CANCEL, DEFAULT; NO_BUTTONS: a list only
-        bool changed;     // there is something to save
+        int button;       // the one selected there: UNDO, DEFAULT; NO_BUTTONS: a list only
+        bool changed;     // there is something to undo
         bool warn;        // the selected row in red: the question is about that one
     };
     constexpr int NO_BUTTONS = -1;
@@ -259,7 +259,7 @@ namespace MenuGfx
         {
             const char *name, *status, *extra; // extra: at the right, nullptr: none
             bool down;                         // one of its buttons is held
-        } sources[5];
+        } sources[6];
         int count, active; // active: the one shown, -1: none yet
         const char *keys;
     };

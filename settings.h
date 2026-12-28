@@ -97,7 +97,8 @@ namespace FrensSettings
     {
         DEFAULTBORDER = 0, // Use default static border
         RANDOMBORDER = 1,  // Pick a random border each time (implementation dependent)
-        THEMEDBORDER = 2   // Use a border that matches current theme/game
+        THEMEDBORDER = 2,  // Use a border that matches current theme/game
+        NOBORDER = 3       // No border: black around the game. The last value that fits in borderMode
     };
     typedef enum {
         NES = 0,

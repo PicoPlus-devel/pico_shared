@@ -3297,6 +3297,12 @@ const char *storage_get_flash_manufacturer_name(uint8_t manufacturerId)
         {
             return;
         }
+#if FRENS_LCD_FB && HSTX_ZOOM
+        struct Around // beside a magnified picture the LCD shows the new bezel, whichever is loaded
+        {
+            ~Around() { lcd_video_around_changed(); }
+        } around;
+#endif
 
         if (filename != nullptr)
         {
@@ -3350,6 +3356,21 @@ const char *storage_get_flash_manufacturer_name(uint8_t manufacturerId)
         }
         printf("Loading default overlay %dx%d\n", width, height);
         memcpy(Video::fbBase(), overlay + 4, width * height * sizeof(WORD));
+#endif
+    }
+
+    /// @brief No overlay: the framebuffer black, for the border setting Off
+    void clearOverLay()
+    {
+#if PICO_RP2350
+        if (!Frens::isFrameBufferUsed())
+        {
+            return;
+        }
+        memset(Video::fbBase(), 0, SCREENWIDTH * SCREENHEIGHT * sizeof(WORD));
+#if FRENS_LCD_FB && HSTX_ZOOM
+        lcd_video_around_changed();
+#endif
 #endif
     }
     uint32_t getCrcOfLoadedRom()

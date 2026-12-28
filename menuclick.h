@@ -35,6 +35,14 @@ namespace menuclick
             return (int16_t)s;
         }
 
+        // The same click for an output that rests at 0 (pwm_audio_push_level): between 0 and twice
+        // the level, 0..65535
+        uint16_t nextLevel()
+        {
+            const int s = nextSample();
+            return s > 0 ? (uint16_t)(2 * s) : 0;
+        }
+
     private:
         int left = 0;
         uint32_t phase = 0, inc = 0;

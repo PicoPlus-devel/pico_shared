@@ -38,6 +38,8 @@ static uint32_t duty;      /* the duty cycle written last */
 static uint32_t ramp_from; /* the ramp under way: from this duty cycle ... */
 static uint32_t ramp_to;   /* ... to this one ... */
 static uint32_t ramp_pos;  /* ... RAMP_TICKS samples long, at this sample */
+static volatile bool from_zero; /* the ring holds a short sound that rests at 0 (pwm_audio_push_level) */
+static uint32_t levels;    /* its samples that are not handed over yet */
 
 static inline void __not_in_flash_func(write_duty)(uint32_t d)
 {
@@ -76,14 +78,16 @@ static void __not_in_flash_func(pwm_audio_irq)(void)
     {
 #if PWM_AUDIO_PIN_R < 0
         /* Ramp to the sample that playback starts with, or to 0 while nothing is queued. */
-        const uint32_t target = fill ? (ring[r & RING_MASK] & 0xffffu) : 0;
+        const uint32_t target = fill && !from_zero ? (ring[r & RING_MASK] & 0xffffu) : 0;
         if (duty != target)
         {
             ramp_tick(target);
             return;
         }
-#endif
+        if (from_zero ? fill == 0 : fill < RING_SIZE / 2)
+#else
         if (fill < RING_SIZE / 2)
+#endif
             return;                     /* keep holding the last value */
         playing = true;
     }
@@ -94,6 +98,7 @@ static void __not_in_flash_func(pwm_audio_irq)(void)
         playing = false;
 #if PWM_AUDIO_PIN_R < 0
         ramp_to = UINT32_MAX;
+        from_zero = false;
 #endif
         return;
     }
@@ -136,6 +141,10 @@ void __not_in_flash_func(pwm_audio_push)(int left, int right)
 {
     if (!initialized)
         return;
+#if PWM_AUDIO_PIN_R < 0
+    if (from_zero)
+        return;                         /* a short sound first, a few ms */
+#endif
     uint32_t w = wr_idx;
     uint32_t fill = w - rd_idx;
     if (fill >= RING_SIZE * 3 / 4)
@@ -160,6 +169,33 @@ void __not_in_flash_func(pwm_audio_push)(int left, int right)
     __dmb();
     wr_idx = w;
 }
+
+#if PWM_AUDIO_PIN_R < 0
+void pwm_audio_push_level(uint32_t level)
+{
+    if (!initialized || (playing && !from_zero))
+        return;                         /* something else is playing */
+    const uint32_t w = wr_idx + levels;
+    if (w - rd_idx >= RING_SIZE * 3 / 4)
+        return;
+    /* 75 % and the gain, as pwm_audio_push(); the level is twice the amplitude, at most 65535 */
+    level = level * 3 / 4 * (uint32_t)gain_q14 >> 14;
+    if (level > 65535)
+        level = 65535;
+    ring[w & RING_MASK] = level * wrap_top >> 16;
+    levels++;
+}
+
+void pwm_audio_play_levels(void)
+{
+    if (!levels)
+        return;
+    from_zero = true;
+    __dmb();
+    wr_idx += levels;                   /* in one go: the interrupt never finds half a sound */
+    levels = 0;
+}
+#endif
 
 void pwm_audio_set_volume(int level)
 {
