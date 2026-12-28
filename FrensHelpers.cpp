@@ -526,7 +526,7 @@ const char *storage_get_flash_manufacturer_name(uint8_t manufacturerId)
 #if 1
     /// @brief Poor way to pace frames to 60fps
     /// @param init
-    void PaceFrames60fps(bool init, bool usePicoDVIvsyncWait)
+    void PaceFrames60fps(bool init, bool usePicoDVIvsyncWait, bool everyVsync)
     {
 #if !HSTX
 #if USE_PCE_FRAMEBUFFER_PACING
@@ -609,8 +609,40 @@ const char *storage_get_flash_manufacturer_name(uint8_t manufacturerId)
         }
 #endif
 #else
-        hstx_paceFrame(init);
+        if (everyVsync)
+            hstx_paceVsync(init);
+        else
+            hstx_paceFrame(init);
 #endif
+    }
+#endif
+#if HSTX
+    int soundFrameSamples(int n, bool toDac)
+    {
+        int level, target; // samples not played yet, and how many there should be
+#if EXT_AUDIO_IS_ENABLED
+        if (toDac || FRENS_LCD) // an LCD board plays hstx_push_audio_sample() on its DAC
+        {
+            // At least a block of the DMA has to be there when it ends, and the n samples have to
+            // fit while a block that is nearly played still takes its place in the ring.
+            level = EXT_AUDIO_GET_QUEUED();
+            target = (I2S_AUDIO_RING_SIZE - n) / 2;
+        }
+        else
+#endif
+        {
+#if FRENS_LCD
+            return n;
+#else
+            level = (int)hstx_di_queue_get_level() * 4;
+            target = (HSTX_AUDIO_DI_HIGH_WATERMARK * 4 - n) / 2;
+#endif
+        }
+        if (level < 0)
+            return n; // unknown
+        const int d = std::max(target, 0) - level;
+        // Both clocks come from the same crystal: once the level is right, it stays so.
+        return d > -12 && d < 12 ? n : n + std::clamp(d / 8, -8, 8);
     }
 #endif
     //

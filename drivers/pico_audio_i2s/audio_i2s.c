@@ -274,6 +274,21 @@ int __not_in_flash_func(audio_i2s_get_freebuffer_size)()
 	return (read_index - write_index - 1) & AUDIO_RING_MASK;
 }
 
+// Samples that are not played yet. Unlike the free space, which changes by a block at a time,
+// this counts what is left of the block that is being played. -1 when the output does not run.
+int audio_i2s_get_queued(void)
+{
+	if (!audio_ring)
+		return -1;
+	const uint32_t save = save_and_disable_interrupts();
+	int queued = (int)((write_index - read_index) & AUDIO_RING_MASK);
+	// Busy, or ended with dma_handler() still to come: the block has not left the ring yet.
+	if (dma_channel_is_busy(audio_i2s.dma_chan) || (dma_hw->intr & (1u << audio_i2s.dma_chan)))
+		queued -= DMA_BLOCK_SIZE - (int)(dma_hw->ch[audio_i2s.dma_chan].transfer_count & 0x0fffffffu);
+	restore_interrupts(save);
+	return queued > 0 ? queued : 0;
+}
+
 // Whether the output runs: false before audio_i2s_setup() and after audio_i2s_disable() (the
 // RP2040 menu frees the ring), when audio_i2s_enqueue_sample() must not be called. In RAM: the
 // RP2040 LCD back-end (drivers/pico_lcd/lcd_lines.c) asks before every sample.

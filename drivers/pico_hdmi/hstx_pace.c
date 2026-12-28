@@ -17,28 +17,14 @@ void hstx_waitForVSync(void)
     }
 }
 
-void hstx_paceFrame(bool init)
+static uint32_t target_frame = 0;
+
+static void pace(bool init, uint32_t step)
 {
-    // Slack-aware pacing to true PCE NTSC rate (59.8261 Hz), not the HDMI
-    // signal's 60 Hz. video_frame_count ticks at 60 Hz, so on average we wait
-    // 60/59.8261 ≈ 1.00291 vsyncs per emulator frame: most calls advance by 1,
-    // and roughly once every 344 frames (~5.7s) we advance by 2 — invisible to
-    // the eye but it brings game-side per-vsync logic (music tempo, bullet
-    // velocity) into agreement with native PCE timing.
-    //
+    if (init)
+        target_frame = video_frame_count;
     // If the caller overran a frame, resync to the current counter instead of
     // stalling, which would otherwise harmonic-lock the loop to 30fps.
-    static uint32_t target_frame = 0;
-    static uint32_t pace_accum = 0;   // scaled by 10000
-    if (init)
-    {
-        target_frame = video_frame_count;
-        pace_accum = 0;
-    }
-    // accum += 60.0 / 59.8261, both scaled by 10000.
-    pace_accum += 600000u;
-    uint32_t step = pace_accum / 598261u;   // 1 or 2
-    pace_accum -= step * 598261u;
     target_frame += step;
     int32_t lag = (int32_t)(video_frame_count - target_frame);
     if (lag < 0)
@@ -64,6 +50,32 @@ void hstx_paceFrame(bool init)
     // alone means this frame consumed exactly its one tick and the next call
     // waits as usual — overspeed is impossible, and a genuinely slow frame
     // still passes through without stalling (no 30fps harmonic lock).
+}
+
+// One frame per frame of the display, 60 Hz. The sinks play 735 samples in that time, so a caller
+// that sends as many never leaves them without sound, as the double frame below does.
+void hstx_paceVsync(bool init)
+{
+    pace(init, 1);
+}
+
+void hstx_paceFrame(bool init)
+{
+    // Slack-aware pacing to true PCE NTSC rate (59.8261 Hz), not the HDMI
+    // signal's 60 Hz. video_frame_count ticks at 60 Hz, so on average we wait
+    // 60/59.8261 ≈ 1.00291 vsyncs per emulator frame: most calls advance by 1,
+    // and roughly once every 344 frames (~5.7s) we advance by 2 — invisible to
+    // the eye but it brings game-side per-vsync logic (music tempo, bullet
+    // velocity) into agreement with native PCE timing. The frame of 2 needs
+    // 1470 samples of sound: see Frens::PaceFrames60fps().
+    static uint32_t pace_accum = 0;   // scaled by 10000
+    if (init)
+        pace_accum = 0;
+    // accum += 60.0 / 59.8261, both scaled by 10000.
+    pace_accum += 600000u;
+    uint32_t step = pace_accum / 598261u;   // 1 or 2
+    pace_accum -= step * 598261u;
+    pace(init, step);
 }
 
 uint32_t hstx_getframecounter(void)

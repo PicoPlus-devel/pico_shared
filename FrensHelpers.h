@@ -261,7 +261,22 @@ namespace Frens
     // isPsramEnabled() is then false on a board with PSRAM too.
     bool isPsramDisabledBySetting();
     void *flashromtoPsram(char *selectdRom, bool swapbytes, uint32_t &crc, int crcOffset);
-    void PaceFrames60fps(bool init, bool usePicoDVIvsyncWait = false);
+    // Waits for the next frame. HSTX and LCD: 59.83 frames per second, the PC Engine's speed, on a
+    // 60 Hz display: one frame in about 344 lasts two pictures. An application that sends 735
+    // samples a frame has none for the second one, a gap of 15 ms every 5.7 seconds. So with
+    // everyVsync = true: exactly one frame per picture. No difference with PicoDVI.
+    void PaceFrames60fps(bool init, bool usePicoDVIvsyncWait = false, bool everyVsync = false);
+    // For an application that paces with everyVsync and makes n samples a frame: how many to send
+    // for this one, up to 8 more or less, so that the output neither runs dry nor overflows. Send
+    // sample i * n / count for i = 0 .. count - 1. Call it, and send, right after
+    // PaceFrames60fps(): the level it goes by is that of this moment in the frame. toDac: the
+    // samples go to the DAC (EXT_AUDIO_ENQUEUE_SAMPLE), not to hstx_push_audio_sample(). Returns n
+    // with PicoDVI, on the RP2040, and where only the PWM output plays, which has its own reserve.
+#if HSTX
+    int soundFrameSamples(int n, bool toDac);
+#else
+    inline int soundFrameSamples(int n, bool) { return n; }
+#endif
     // Optional task run repeatedly while PaceFrames60fps is waiting out slack
     // before the next frame (framebuffer DVI path only). Lets the otherwise
     // idle wait do useful work — e.g. prefetch CD audio sectors from SD — so it

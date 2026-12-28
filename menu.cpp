@@ -521,7 +521,7 @@ static void gfxClick(int buttons);
 int Menu_LoadFrame()
 {
     //Frens::waitForVSync();
-    Frens::PaceFrames60fps(false, true);
+    Frens::PaceFrames60fps(false, true, true);
 #if NES_PIN_CLK != -1
     nespad_read_start();
 #endif
@@ -550,7 +550,9 @@ int Menu_LoadFrame()
     }
 #endif
     // play audio stream if active and not paused
-    wavplayer::pump(wavplayer::sample_rate() / 60);
+    if (wavplayer::isPlaying())
+        wavplayer::pump(Frens::soundFrameSamples(wavplayer::sample_rate() / 60,
+                                                 settings.flags.useExtAudio || Frens::isHeadPhoneJackConnected()));
     volumetune::pump(); // the Volume tune, while the settings menu has Volume selected
 #if FRENS_GFX_MENU
     gfxPumpClicks();

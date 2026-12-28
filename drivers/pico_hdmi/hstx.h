@@ -19,6 +19,7 @@ extern volatile bool HSTX_vblank;
 uint32_t hstx_getframecounter(void);
 void hstx_waitForVSync(void);
 void hstx_paceFrame(bool init);
+void hstx_paceVsync(bool init);
 uint8_t *hstx_getframebuffer(void);
 void hstx_setScanLines(int enable);
 void hstx_setAspectRatio87(int enable);
