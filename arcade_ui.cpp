@@ -102,6 +102,8 @@ namespace ArcadeUi
         }
     }
 
+    static const char *shownSelect; // settingsLine(): the name on the screen, a constant
+
     void page(const char *name, const char *help)
     {
         const Drawing d;
@@ -110,6 +112,21 @@ namespace ArcadeUi
         header(name);
         body();
         footer(help);
+        shownSelect = nullptr;
+    }
+
+    void settingsLine(const char *more)
+    {
+        const char *select = getSelectLabel();
+        if (select == shownSelect)
+            return;
+        const Drawing d;
+        if (!d)
+            return;
+        shownSelect = select;
+        char s[48];
+        snprintf(s, sizeof(s), "%s+START Settings%s", select, more);
+        footer(s);
     }
 
     void text(int col, int row, const char *s, MenuGfx::Ink ink, const char *right)
@@ -137,13 +154,14 @@ namespace ArcadeUi
     void failed(const char *name, const char *title, const char *why)
     {
         printf("%s could not be started: %s\n", title, why);
-        page(name, "SELECT+START settings");
+        page(name);
+        settingsLine();
         const Drawing d;
         if (!d)
             return;
         MenuGfx::Message m = {"Not started", {title, why}, 2};
         m.warn = true;
-        m.keys = "START continue";
+        m.keys = "START Continue";
         MenuGfx::drawMessage(m, MenuGfx::Paint::OPAQUE);
     }
 }

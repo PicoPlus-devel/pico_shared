@@ -207,7 +207,13 @@ bool showTextEntry(const char *prompt, char *buf, size_t bufsize);
 
 void menuPumpBlankFrames(int count);
 bool showSaveStateMenu(int (*savestatefunc)(const char *path), int (*loadstatefunc)(const char *path), const char *extraMessage, SaveStateTypes quickSave);
+// The names that player 1's controller has for A (label 1) and B (label 2), one letter each: O and
+// X on a DualShock. For the captions; read them again while a screen stands, as a controller may
+// be connected or changed.
 void getButtonLabels(char *buttonLabel1, char *buttonLabel2);
+#if FRENS_GFX_MENU
+const char *getSelectLabel(); // the same for SELECT: "SELECT", "MODE" or "C"
+#endif
 void getQuickSavePath(char *path, size_t pathsize);
 void getSaveStatePath(char *path, size_t pathsize, int slot);
 void getAutoSaveStatePath(char *path, size_t pathsize);

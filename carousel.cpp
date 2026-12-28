@@ -33,6 +33,9 @@ static inline void display_frame_end(void) {}
 #include "carousel.h"
 #include "FrensFonts.h"
 #if FRENS_GFX_MENU
+#ifndef CAROUSEL_HOST
+#include "menu.h"
+#endif
 #include <stdio.h>
 #include "arcade_ui.h"
 #ifndef CAROUSEL_HOST
@@ -543,6 +546,17 @@ static void slotRow(const Span &s, int r, int y)
 
 void carouselRender(const CarouselPort &p)
 {
+    // The buttons as the connected controller names them: the footer again when that changes
+    static char shownPlay, shownSelect;
+    char play[2], back[2];
+    getButtonLabels(play, back);
+    const char *select = getSelectLabel();
+    if (play[0] != shownPlay || select[0] != shownSelect)
+    {
+        shownPlay = play[0];
+        shownSelect = select[0];
+        cs.dirty |= DIRTY_FOOTER;
+    }
     if (!cs.dirty && !revealWaiting && !revealAt)
         return;
     // An SPI LCD (FRENS_LCD) still sending the last frame: drawn next time, not torn while it
@@ -599,7 +613,9 @@ void carouselRender(const CarouselPort &p)
                 const bool counts = !cs.reel && p.timeoutFrames > 0;
                 if (counts)
                     snprintf(buf, sizeof(buf), "Starts in %d s", secsLeft(p.timeoutFrames));
-                ArcadeUi::footer("A play   SELECT+START settings", counts ? buf : nullptr, circle);
+                char keys[40];
+                snprintf(keys, sizeof(keys), "%s Play  %s+START Settings", play, select);
+                ArcadeUi::footer(keys, counts ? buf : nullptr, circle);
             }
         }
     }

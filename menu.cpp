@@ -407,18 +407,20 @@ void resetColors(int prevfgColor, int prevbgColor)
 
 void getButtonLabels(char *buttonLabel1, char *buttonLabel2)
 {
-    auto &gp = io::getCurrentGamePadState(0);
-    if (strcmp(gp.GamePadName, "Dual Shock 4") == 0 || strcmp(gp.GamePadName, "Dual Sense") == 0 || strcmp(gp.GamePadName, "PSClassic") == 0)
+    const char *pad = io::getCurrentGamePadState(0).GamePadName;
+    if (!pad)
+        pad = ""; // a controller on the board's own ports, or none
+    if (strcmp(pad, "Dual Shock 4") == 0 || strcmp(pad, "Dual Sense") == 0 || strcmp(pad, "PSClassic") == 0)
     {
         strcpy(buttonLabel1, "O");
         strcpy(buttonLabel2, "X");
     }
-    else if (strcmp(gp.GamePadName, "XInput") == 0 || strncmp(gp.GamePadName, "Genesis", 7) == 0 || strcmp(gp.GamePadName, "MDArcade") == 0)
+    else if (strcmp(pad, "XInput") == 0 || strncmp(pad, "Xbox", 4) == 0 || strncmp(pad, "Genesis", 7) == 0 || strcmp(pad, "MDArcade") == 0)
     {
         strcpy(buttonLabel1, "B");
         strcpy(buttonLabel2, "A");
     }
-    else if (strcmp(gp.GamePadName, "Keyboard") == 0)
+    else if (strcmp(pad, "Keyboard") == 0)
     {
         strcpy(buttonLabel1, "X");
         strcpy(buttonLabel2, "Z");
@@ -429,6 +431,17 @@ void getButtonLabels(char *buttonLabel1, char *buttonLabel2)
         strcpy(buttonLabel2, "B");
     }
 }
+
+#if FRENS_GFX_MENU
+// SELECT, as the pads without one call the button that does the same
+const char *getSelectLabel()
+{
+    const char *pad = io::getCurrentGamePadState(0).GamePadName;
+    return pad && (!strcmp(pad, "Genesis Mini 2") || !strcmp(pad, "MDArcade")) ? "MODE"
+           : pad && !strncmp(pad, "Genesis", 7)                                ? "C"
+                                                                               : "SELECT";
+}
+#endif
 
 static FrensSettings::emulators s_artworkCheckedFor = FrensSettings::emulators::MULTI;
 static bool isArtWorkEnabled()
@@ -3491,15 +3504,6 @@ static const char *gfxDisplayName()
 #endif
 }
 
-// SELECT, as the pads without one call the button that does the same
-static const char *gfxSelectName()
-{
-    const char *pad = connectedGamePadName[0];
-    return pad && (!strcmp(pad, "Genesis Mini 2") || !strcmp(pad, "MDArcade")) ? "MODE"
-           : pad && !strncmp(pad, "Genesis", 7)                                ? "C"
-                                                                               : "SELECT";
-}
-
 // The save states on the panel of the settings. confirm: 1 = overwrite the selected one? 2 =
 // delete it?
 static void __attribute__((noinline)) gfxSaveStates(const uint8_t *slots, bool autoUsed, bool autoOn, int selected, bool saved, int confirm, const char *extra)
@@ -3514,7 +3518,7 @@ static void __attribute__((noinline)) gfxSaveStates(const uint8_t *slots, bool a
     if (confirm)
         snprintf(keys, sizeof(keys), "%s %s  %s Cancel", open, confirm == 1 ? "Overwrite" : "Delete", back);
     else if (used)
-        snprintf(keys, sizeof(keys), "%s Save  %s Back\nSTART Load  %s Delete", open, back, gfxSelectName());
+        snprintf(keys, sizeof(keys), "%s Save  %s Back\nSTART Load  %s Delete", open, back, getSelectLabel());
     else
         snprintf(keys, sizeof(keys), "%s Save  %s Back\n", open, back);
     panel.title = "Save states";
@@ -4131,7 +4135,7 @@ static void __attribute__((noinline)) gfxRecentGames(const Frens::Recent::List *
     if (confirm)
         snprintf(keys, sizeof(keys), "%s Remove  %s Cancel", open, back);
     else
-        snprintf(keys, sizeof(keys), "%s Play  %s Back\n%s%s Remove", open, back, isArtWorkEnabled() ? "START Info  " : "", gfxSelectName());
+        snprintf(keys, sizeof(keys), "%s Play  %s Back\n%s%s Remove", open, back, isArtWorkEnabled() ? "START Info  " : "", getSelectLabel());
     panel.title = "Recently played";
     // The whole name: the row may be too short for it
     panel.help = confirm ? "Remove this game from the list?" : Frens::Recent::displayName(list->items[selected]);
@@ -5347,11 +5351,11 @@ static void __attribute__((noinline)) gfxSettings(MenuGfx::Settings &panel, cons
 #endif
                                                  : g_settings_descriptions[option];
         if (settingIsAction(option))
-            snprintf(keys, sizeof(keys), "%s Select  %s Back  %s Save", ok, back, gfxSelectName());
+            snprintf(keys, sizeof(keys), "%s Select  %s Back  %s Save", ok, back, getSelectLabel());
         else if (option == MOPT_FDS_DISK_SWAP || option == MOPT_DISK)
             snprintf(keys, sizeof(keys), "<> Choose  %s Select  %s Back", ok, back);
         else
-            snprintf(keys, sizeof(keys), "<> Change  %s Back  %s Save", back, gfxSelectName());
+            snprintf(keys, sizeof(keys), "<> Change  %s Back  %s Save", back, getSelectLabel());
     }
     panel.keys = keys;
     panel.rows = MenuGfx::settingsRows(panel);
@@ -7377,7 +7381,7 @@ static void __attribute__((noinline)) browserFrame(Frens::RomLister &romlister)
     }
 
     getButtonLabels(open, back);
-    const char *settingsKey = gfxSelectName();
+    const char *settingsKey = getSelectLabel();
     if (!entry)
         snprintf(look.keys, sizeof(look.keys), "%s Back  %s Settings", back, settingsKey);
     else
