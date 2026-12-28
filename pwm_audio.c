@@ -24,6 +24,17 @@ static bool initialized;
 #define GAIN_ONE 16384
 static volatile int32_t gain_q14 = GAIN_ONE;
 
+#if PICO_RP2350
+/* The apps push a whole frame of samples at once (735), and hstx_paceFrame() lets one frame
+   in about 344 take two ticks: 33 ms without new samples, 1470 of them. The ring has to last
+   that long, and make up for those 735 samples before the next time. So below LEVEL_LOW one
+   sample in ADJUST is played twice, and above LEVEL_HIGH one is left out. */
+#define LEVEL_LOW 1344u
+#define LEVEL_HIGH (RING_SIZE - 64u)
+#define ADJUST 128u /* power of two */
+static uint32_t adjust; /* samples since the last one, modulo ADJUST */
+#endif
+
 #if PWM_AUDIO_PIN_R < 0
 /* One transistor-driven speaker (the PicoPocket's): no duty cycle is held on it while
    nothing plays. Silence plays at half the duty cycle, so going from one to the other in
@@ -40,6 +51,8 @@ static uint32_t ramp_to;   /* ... to this one ... */
 static uint32_t ramp_pos;  /* ... RAMP_TICKS samples long, at this sample */
 static volatile bool from_zero; /* the ring holds a short sound that rests at 0 (pwm_audio_push_level) */
 static uint32_t levels;    /* its samples that are not handed over yet */
+static uint32_t rest_wr;   /* wr_idx while less than half a ring waits ... */
+static uint32_t rest_ticks; /* ... and for how many samples it has been there */
 
 static inline void __not_in_flash_func(write_duty)(uint32_t d)
 {
@@ -77,6 +90,21 @@ static void __not_in_flash_func(pwm_audio_irq)(void)
     if (!playing)
     {
 #if PWM_AUDIO_PIN_R < 0
+        /* The last frame before the producer paused: too little to start with. Left out, or
+           the speaker would be held at its level for as long as the pause lasts. */
+        if (fill && fill < RING_SIZE / 2 && !from_zero)
+        {
+            if (r + fill != rest_wr)
+            {
+                rest_wr = r + fill;
+                rest_ticks = 0;
+            }
+            else if (++rest_ticks >= RAMP_TICKS)
+            {
+                rd_idx = r = rest_wr;
+                fill = 0;
+            }
+        }
         /* Ramp to the sample that playback starts with, or to 0 while nothing is queued. */
         const uint32_t target = fill && !from_zero ? (ring[r & RING_MASK] & 0xffffu) : 0;
         if (duty != target)
@@ -147,8 +175,21 @@ void __not_in_flash_func(pwm_audio_push)(int left, int right)
 #endif
     uint32_t w = wr_idx;
     uint32_t fill = w - rd_idx;
+#if PICO_RP2350
+    if (fill >= (playing ? RING_SIZE - 2u : RING_SIZE * 3 / 4))
+        return;                         /* producer ahead: drop this sample */
+    bool twice = false;
+    if (playing && (fill < LEVEL_LOW || fill > LEVEL_HIGH) && (++adjust & (ADJUST - 1u)) == 0)
+    {
+        if (fill > LEVEL_HIGH)
+            return;
+        twice = true;
+    }
+#else
+    const bool twice = false;
     if (fill >= RING_SIZE * 3 / 4)
         return;                         /* producer ahead: drop this sample */
+#endif
     /* Clamped to 16 bits first, so the product with the gain (at most about
        2.24 in Q14, Volume +23) stays within 32 bits. to_duty() clips the result. */
     const int32_t g = gain_q14;
@@ -161,7 +202,7 @@ void __not_in_flash_func(pwm_audio_push)(int left, int right)
 #endif
     ring[w & RING_MASK] = v;
     w++;
-    if (playing && fill < RING_SIZE / 4)
+    if (twice || (playing && fill < RING_SIZE / 4))
     {
         ring[w & RING_MASK] = v;        /* producer behind: repeat this sample */
         w++;
