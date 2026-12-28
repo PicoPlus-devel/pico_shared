@@ -2,6 +2,7 @@
  * arcade_ui.cpp - see arcade_ui.h.
  */
 #include "arcade_ui.h"
+#include <string.h>
 
 #if !FRENS_GFX_MENU
 #error "arcade_ui.cpp needs the graphical menu: set(FRENS_GFX_MENU 1) in the port's CMakeLists.txt"
@@ -149,6 +150,59 @@ namespace ArcadeUi
                 C::textRight(RIGHT_X, top, X1, right, ink);
             C::show();
         }
+    }
+
+    bool toMenuCanvas(frens_pixel_t *fb, int w, int h, bool stretched)
+    {
+        constexpr int W = 320, H = 240;
+        // As the display showed it: a column of this canvas for each of the picture's, or 5 for 6
+        const int cols = stretched || w > W ? w * 5 / 6 : w, rows = h > H ? H : h;
+        if (cols <= 0 || rows <= 0 || cols > W)
+        {
+            memset(fb, 0, W * H * sizeof(*fb));
+            return false;
+        }
+        const int x0 = (W - cols) / 2, y0 = (H - rows) / 2;
+        // First the picture in its new size at the start of the memory: each pixel lands at or
+        // before where it comes from
+        frens_pixel_t *to = fb;
+        const uint32_t step = ((uint32_t)w << 16) / cols; // 16.16
+        for (int y = 0; y < rows; y++, to += cols)
+        {
+            const frens_pixel_t *src = fb + y * h / rows * w;
+            if (cols == w)
+                memmove(to, src, w * sizeof(*fb));
+            else
+                for (uint32_t x = 0, at = 0; x < (uint32_t)cols; x++, at += step)
+                    to[x] = src[at >> 16];
+        }
+        // Then, from the last row to the first, to its place: each lands at or behind it
+        memset(fb + (y0 + rows) * W, 0, (H - y0 - rows) * W * sizeof(*fb));
+        for (int y = rows - 1; y >= 0; y--)
+        {
+            frens_pixel_t *dst = fb + (y0 + y) * W;
+            memmove(dst + x0, fb + y * cols, cols * sizeof(*fb));
+            memset(dst + x0 + cols, 0, (W - x0 - cols) * sizeof(*fb));
+            memset(dst, 0, x0 * sizeof(*fb));
+        }
+        memset(fb, 0, y0 * W * sizeof(*fb));
+        return true;
+    }
+
+    void loading(const char *title, const char *version)
+    {
+        const Drawing d;
+        if (!d)
+            return;
+        MenuGfx::drawProgress({"Loading", title, 0, 0, false, version}, true);
+    }
+
+    void loadingBar(uint32_t done, uint32_t total)
+    {
+        const Drawing d;
+        if (!d)
+            return;
+        MenuGfx::drawProgress({nullptr, nullptr, done, total, false}, false);
     }
 
     void failed(const char *name, const char *title, const char *why)

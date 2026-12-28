@@ -48,6 +48,18 @@ namespace ArcadeUi
     // changed, or after page().
     void settingsLine(const char *more = "");
 
+    // A game's picture on a canvas of its own size, w x h (hstx_setFrameSize(), or `stretched`:
+    // hstx_setFrameSizeStretched()), made one of 320x240 in the same memory, where the display
+    // showed it; rows are left out when it has more than 240. For the settings menu, which draws on
+    // 320x240; best done while the display is blanked, it takes a millisecond or two. False for a
+    // size that the display does not take: the memory is black then.
+    bool toMenuCanvas(frens_pixel_t *fb, int w, int h, bool stretched = false);
+
+    // While a game loads from the SD card: its title, its version and a bar. loading() draws the
+    // whole screen, loadingBar() the bar in it, in bytes.
+    void loading(const char *title, const char *version);
+    void loadingBar(uint32_t done, uint32_t total);
+
     // "Not started": the game and why. START continues; settingsLine() every frame, as on a page.
     void failed(const char *name, const char *title, const char *why);
 }

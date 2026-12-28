@@ -58,6 +58,7 @@ static inline void display_frame_end(void) {}
 #define TITLE_LINES 3
 #define TITLE_PITCH 18 // a title line: 16 rows (the font twice as high) and 2
 #define SUB_GAP 6
+#define SUB_PITCH 10 // a line of the version
 #define CENTRE ((WIN_H - SLOT_H) / 2) // window row of the selected slot's top
 
 #define REEL_MIN (8 * SLOT_H) // the reel runs at least this far
@@ -455,6 +456,7 @@ struct Span
     uint8_t len[TITLE_LINES + 1];
     int lines;
     int textTop; // in the slot
+    uint8_t subLen, subNext; // the version: its first line, and where the second starts (0: none)
     bool active, large;
 };
 
@@ -481,7 +483,21 @@ static void spanText(const CarouselPort &p, Span &s, int set)
     }
     int h = s.lines ? s.lines * TITLE_PITCH - 2 : 0;
     if (s.sub)
-        h += (h ? SUB_GAP : 0) + 8;
+    {
+        uint16_t at[2];
+        uint8_t len[2];
+        const int n = MenuGfx::wrapText(s.sub, W, at, len, 2);
+        s.subLen = len[0];
+        s.subNext = n > 1 ? at[1] : 0;
+        for (int i = s.subNext - 2; i > 0; i--) // rather after a comma: "Japan 4 Players, version 2"
+            if (s.sub[i] == ',' && s.sub[i + 1] == ' ' && MenuGfx::textWidth(s.sub + i + 2) - 1 <= W)
+            {
+                s.subLen = i + 1;
+                s.subNext = i + 2;
+                break;
+            }
+        h += (h ? SUB_GAP : 0) + (n > 1 ? SUB_PITCH : 0) + 8;
+    }
     s.textTop = PIC_Y + (CAROUSEL_PIC_H - h) / 2;
 }
 
@@ -540,8 +556,13 @@ static void slotRow(const Span &s, int r, int y)
         C::part(GFX_TEXT_X, top + s.textTop + i * TITLE_PITCH, TEXT_X1, s.title + s.start[i], s.len[i],
                 s.active ? MenuGfx::TEXT : MenuGfx::SOFT, s.large ? C::Size::LARGE : C::Size::TALL);
     if (s.sub)
-        C::text(GFX_TEXT_X, top + s.textTop + (s.lines ? s.lines * TITLE_PITCH - 2 + SUB_GAP : 0), TEXT_X1, s.sub,
-                s.active ? MenuGfx::FOLDER : MenuGfx::SOFT);
+    {
+        const MenuGfx::Ink ink = s.active ? MenuGfx::FOLDER : MenuGfx::SOFT;
+        const int subY = top + s.textTop + (s.lines ? s.lines * TITLE_PITCH - 2 + SUB_GAP : 0);
+        C::part(GFX_TEXT_X, subY, TEXT_X1, s.sub, s.subLen, ink);
+        if (s.subNext)
+            C::text(GFX_TEXT_X, subY + SUB_PITCH, TEXT_X1, s.sub + s.subNext, ink);
+    }
 }
 
 void carouselRender(const CarouselPort &p)
