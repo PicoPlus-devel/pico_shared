@@ -4504,7 +4504,7 @@ static const char *sizeText(char *out, size_t outSize, uint32_t kb, const char *
     return out;
 }
 
-// Version, SD card, flash and PSRAM. Out of line, as its caller has a large stack frame.
+// Version, SD card, flash, SRAM and PSRAM. Out of line, as its caller has a large stack frame.
 // The board of a hardware configuration (BoardConfigs.cmake), as short as the info screen needs it
 static constexpr const char *boardName(int config)
 {
@@ -4535,7 +4535,7 @@ __attribute__((noinline)) static void showSystemInfo()
 {
     struct Texts
     {
-        char version[30], chip[32], config[16], keys[24], text[3][32];
+        char version[30], chip[32], config[16], keys[24], text[4][32];
     } *t = (Texts *)Frens::f_malloc(sizeof(Texts));
     if (!t)
         return;
@@ -4562,10 +4562,11 @@ __attribute__((noinline)) static void showSystemInfo()
         const char *name;
         uint32_t size, free;
         const char *none;
-    } parts[3] = {{"SD card", storage.cardSize, storage.cardFree, "Cannot be read"},
+    } parts[4] = {{"SD card", storage.cardSize, storage.cardFree, "Cannot be read"},
                   {"Flash", storage.flashSize, storage.flashFree, "Unknown"},
+                  {"SRAM", storage.sramSize, storage.sramFree, "Unknown"},
                   {"PSRAM", storage.psramSize, storage.psramFree, Frens::isPsramDisabledBySetting() ? "Switched off" : "Not fitted"}};
-    for (int i = 0; i < 3; i++)
+    for (int i = 0; i < 4; i++)
     {
         MenuGfx::SystemInfo::Memory &m = page.memory[i];
         m = {parts[i].name, parts[i].none, -1};

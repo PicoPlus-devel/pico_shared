@@ -301,7 +301,7 @@ namespace MenuGfx
         {
             const char *name, *text;
             int permille; // in use; below 0: no bar
-        } memory[3];
+        } memory[4];
         const char *keys;
     };
     void drawSystemInfo(const SystemInfo &s, Paint paint);

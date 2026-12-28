@@ -879,6 +879,8 @@ const char *storage_get_flash_manufacturer_name(uint8_t manufacturerId)
             info.psramSize = psramMemorySize / 1024;
             info.psramFree = GetAvailableMemory() / 1024;
         }
+        info.sramSize = (SRAM_END - SRAM_BASE) / 1024;
+        info.sramFree = mallinfo().fordblks / 1024; // claimHeap() took all of the heap's room
     }
 #endif
 

@@ -1431,17 +1431,17 @@ namespace MenuGfx
                 textCentre(in1 - side, body + 8 + side, in1, "GitHub", soft);
             }
             rect(in0, body + 92, in1, 1, ink[LINE]);
-            for (int i = 0; i < 3; i++)
+            for (int i = 0; i < 4; i++)
             {
                 const SystemInfo::Memory &m = s.memory[i];
-                const int top = body + 97 + i * 24;
+                const int top = body + 96 + i * 18;
                 text(in0, top, in1, m.name, ink[STAR]);
                 textRight(in0, top, in1, m.text, soft);
                 if (m.permille < 0)
                     continue;
-                frame(in0, top + 11, in1, 7, 2, ink[LINE], ink[BG]);
+                frame(in0, top + 9, in1, 6, 1, ink[LINE], ink[BG]);
                 const int used = (in1 - in0 - 2) * m.permille / 1000;
-                rect(in0 + 1, top + 12, in0 + 1 + (used ? used : 1), 5, ink[ACCENT]);
+                rect(in0 + 1, top + 10, in0 + 1 + (used ? used : 1), 4, ink[ACCENT]);
             }
             rect(in0, y1 - 15, in1, 1, ink[LINE]);
             keyLine(in0, y1 - 11, in1, s.keys, ink[STAR], soft);

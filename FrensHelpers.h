@@ -286,6 +286,7 @@ namespace Frens
         uint32_t cardSize, cardFree;   // size 0: the card cannot be read
         uint32_t flashSize, flashFree; // free: the room for a game, also when one is stored there
         uint32_t psramSize, psramFree; // size 0: none, or switched off
+        uint32_t sramSize, sramFree;   // free: what malloc() can still give
     };
     void getStorageInfo(StorageInfo &info);
 #endif
