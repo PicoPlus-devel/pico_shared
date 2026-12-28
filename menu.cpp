@@ -70,8 +70,16 @@ void menuSetPaletteList(const MenuPaletteList *list) { s_paletteList = list; }
 // MOPT_COUNT + k, after the shared ones.
 static const MenuEmulatorOption *s_emuOptions = nullptr;
 static int s_emuOptionCount = 0;
-void menuSetEmulatorOptions(const MenuEmulatorOption *options, int count)
+#if FRENS_GFX_MENU
+static uint32_t s_emuRestartRows = 0; // see menu.h
+#endif
+void menuSetEmulatorOptions(const MenuEmulatorOption *options, int count, uint32_t restartRows)
 {
+#if FRENS_GFX_MENU
+    s_emuRestartRows = restartRows;
+#else
+    (void)restartRows;
+#endif
     s_emuOptions = options;
     s_emuOptionCount = options ? std::min(count, MENU_MAX_EMULATOR_OPTIONS) : 0;
 }
@@ -1600,11 +1608,12 @@ static bool showOverclockWarning(uint32_t targetMHz, vreg_voltage targetVoltage)
     return showWarningDialog("!! OVERCLOCK WARNING !!", lines, sizeof(lines) / sizeof(lines[0]));
 }
 
-#if FRENS_GFX_MENU && HW_CONFIG != 7 && HW_CONFIG != 16
-// Leaving the settings with a change that restarts the board
-static bool showRestartQuestion(bool inGame)
+#if FRENS_GFX_MENU
+// Leaving the settings with a change that restarts the board, or only the game
+static bool showRestartQuestion(bool inGame, bool board)
 {
-    const char *const lines[] = {"This change restarts the board.", inGame ? "Progress in the game is lost." : ""};
+    const char *const lines[] = {board ? "This change restarts the board." : "This change restarts the game.",
+                                 inGame ? "Progress in the game is lost." : ""};
     return showWarningDialog("Restart now?", lines, inGame ? 2 : 1);
 }
 #endif
@@ -7346,14 +7355,29 @@ int showSettingsMenu(bool calledFromGame)
         const bool psramChanged = workingPsramOff != psramOffInFlash;
         const bool warned = working.flags.overclock && !settings.flags.overclock && Frens::getMaxFreqKHz() > OVERCLOCK_WARN_KHZ;
         if (settingsChanged && restartWith != MOPT_REBOOT && (psramChanged || clockChanged) &&
-            (rval == 2 || ((psramChanged || !warned) && !showRestartQuestion(calledFromGame))))
+            (rval == 2 || ((psramChanged || !warned) && !showRestartQuestion(calledFromGame, true))))
         {
             working.flags.overclock = settings.flags.overclock;
             working.flags.useFM = settings.flags.useFM;
             workingPsramOff = psramOffInFlash;
             mayRestart = false; // the other changes are kept
         }
+        const bool boardRestarts = settingsChanged && mayRestart && (psramChanged || clockChanged);
+#else
+        const bool boardRestarts = false;
 #endif
+        // The same for a DIP switch that restarts the game, unless the game ends anyway
+        if (calledFromGame && settingsChanged && !boardRestarts && restartWith < 0 && (rval == 0 || rval == 2))
+        {
+            uint32_t rows = 0;
+            for (int k = 0; k < s_emuOptionCount; ++k)
+                if ((s_emuRestartRows >> k & 1) && emuChoice[k] != emuOptionInEffect(k))
+                    rows |= 1u << k;
+            if (rows && (rval == 2 || !showRestartQuestion(true, false)))
+                for (int k = 0; k < s_emuOptionCount; ++k)
+                    if (rows >> k & 1)
+                        emuChoice[k] = emuOptionInEffect(k);
+        }
     }
     if (applySettings && (graphic || rval == 0 || rval == 5))
 #else

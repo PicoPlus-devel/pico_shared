@@ -27,12 +27,19 @@ static volatile int32_t gain_q14 = GAIN_ONE;
 #if PICO_RP2350
 /* The apps push a whole frame of samples at once (735), and hstx_paceFrame() lets one frame
    in about 344 take two ticks: 33 ms without new samples, 1470 of them. The ring has to last
-   that long, and make up for those 735 samples before the next time. So below LEVEL_LOW one
-   sample in ADJUST is played twice, and above LEVEL_HIGH one is left out. */
-#define LEVEL_LOW 1344u
-#define LEVEL_HIGH (RING_SIZE - 64u)
+   that long. So when a push finds less than LEVEL_SHORT, what is missing to LEVEL_ENOUGH is
+   made up for by playing one sample in ADJUST twice, in about two seconds. An app that keeps
+   the ring at PWM_AUDIO_TARGET_FRAMES itself stays above LEVEL_SHORT. Above LEVEL_HIGH one
+   sample in ADJUST is left out. */
+#define LEVEL_SHORT 896u
+#define LEVEL_ENOUGH 1280u
+#define LEVEL_HIGH (RING_SIZE - 32u)
+#define LEVEL_EMPTY 384u /* nearly empty: every sample twice */
 #define ADJUST 128u /* power of two */
-static uint32_t adjust; /* samples since the last one, modulo ADJUST */
+static uint32_t adjust;  /* samples since the last one, modulo ADJUST */
+static uint32_t missing; /* samples still to be played twice */
+#else
+#define LEVEL_EMPTY (RING_SIZE / 4)
 #endif
 
 #if PWM_AUDIO_PIN_R < 0
@@ -179,10 +186,15 @@ void __not_in_flash_func(pwm_audio_push)(int left, int right)
     if (fill >= (playing ? RING_SIZE - 2u : RING_SIZE * 3 / 4))
         return;                         /* producer ahead: drop this sample */
     bool twice = false;
-    if (playing && (fill < LEVEL_LOW || fill > LEVEL_HIGH) && (++adjust & (ADJUST - 1u)) == 0)
+    if (!playing)
+        missing = 0;
+    else if (!missing && fill < LEVEL_SHORT)
+        missing = LEVEL_ENOUGH - fill;
+    if (playing && (missing || fill > LEVEL_HIGH) && (++adjust & (ADJUST - 1u)) == 0)
     {
         if (fill > LEVEL_HIGH)
             return;
+        missing--;
         twice = true;
     }
 #else
@@ -202,7 +214,7 @@ void __not_in_flash_func(pwm_audio_push)(int left, int right)
 #endif
     ring[w & RING_MASK] = v;
     w++;
-    if (twice || (playing && fill < RING_SIZE / 4))
+    if (twice || (playing && fill < LEVEL_EMPTY))
     {
         ring[w & RING_MASK] = v;        /* producer behind: repeat this sample */
         w++;

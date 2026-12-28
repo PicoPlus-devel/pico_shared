@@ -177,13 +177,19 @@ struct MenuEmulatorOption
     const char *const *choice_names; // shown as the value; nullptr: OFF / ON (count 2)
     int default_choice;              // what DEFAULT selects
     int (*get)(void);                // the choice in effect
-    void (*set)(int choice);         // SAVE: the choice to keep
+    void (*set)(int choice);         // the choice to keep
 };
 #define MENU_MAX_EMULATOR_OPTIONS 12 // RoboCop 2 has 12 DIP switches
 // The graphical menu lists them under "Emulator specific". An arcade port defines
-// FRENS_DIP_SWITCHES in its CMakeLists.txt: 1 when they are DIP switches and saving a change
+// FRENS_DIP_SWITCHES in its CMakeLists.txt: 1 when they are DIP switches and a change
 // restarts the game, 2 when other options are among them. Its panel is a little wider.
-void menuSetEmulatorOptions(const MenuEmulatorOption *options, int count);
+#ifndef FRENS_DIP_SWITCHES
+#define FRENS_DIP_SWITCHES 0
+#endif
+// restartRows: bit k is set when a change of row k restarts the game. The graphical menu asks
+// first, as its settings are kept without SAVE.
+void menuSetEmulatorOptions(const MenuEmulatorOption *options, int count,
+                            uint32_t restartRows = FRENS_DIP_SWITCHES == 1 ? ~0u : 0);
 
 // Put a tape in the deck because the console just asked for one. Called from the
 // emulator's frame loop, not from the menu: SAVE CS1 / OLD CS1 name no file, so the
