@@ -31,6 +31,7 @@ namespace MenuBrowser
         char status[64];
         char version[30];
         bool wide; // the list over the full width; a game is then looked up for its info screen only
+        bool music; // a WAV file is played from the card: look-ups leave it more time
     };
 
     // system: the name of the pack's folder. crcOffset: bytes the CRC leaves out at the start of a

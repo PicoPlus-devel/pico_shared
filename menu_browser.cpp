@@ -18,7 +18,9 @@ using namespace MenuGfx;
 namespace MenuBrowser
 {
     constexpr int REST_FRAMES = 18;         // the selection rests this long before its rom is read
-    constexpr uint32_t FRAME_US = 6000;     // time a frame may spend on the card
+    // Time a frame of 16.7 ms may spend on the card: what drawing, USB and sound leave, and less while
+    // a WAV file is read from the card as well
+    constexpr uint32_t FRAME_US = 12000, FRAME_US_MUSIC = 7000;
     constexpr UINT PIECE = 4096;            // read at a time
     constexpr int TEXT_SIZE = 6144;         // a description file; the longest of the NES pack is 5510
     constexpr int MAX_LINES = 320;          // lines of a description
@@ -29,6 +31,8 @@ namespace MenuBrowser
     // One sector of heading, then sectors of 32 entries; the name of a rom decides its sector. So
     // looking a rom up is one sector read, and a full sector loses an entry, not the file.
     constexpr UINT SECTOR = 512;
+    constexpr UINT ROM_SECTORS = (TEXT_SIZE + PIECE) / SECTOR; // of a rom, read at a time: at most
+    constexpr UINT ROM_SECTORS_MIN = 8;                        // and at least
     constexpr int CRC_SECTORS = 128;
     struct CrcEntry
     {
@@ -47,6 +51,7 @@ namespace MenuBrowser
         REST, // the selection has just moved
         FIND, // is the CRC known?
         CRC,  // reading the rom
+        KEEP, // writing its CRC down
         TEXT, // the description file
         ART   // the picture
     };
@@ -87,14 +92,23 @@ namespace MenuBrowser
         char title[80], genre[64], maker[64], year[5], released[8], players[8];
 
         const char *text; // the description, in textFile
-        char textFile[TEXT_SIZE];
         uint16_t lineStart[MAX_LINES];
         uint8_t lineLength[MAX_LINES];
         int lines, top;
         bool infoScreen;
         char infoKeys[56];
+        uint16_t sectorUs; // what a sector of a rom took the last time
 
-        alignas(4) uint8_t piece[PIECE];
+        // A rom is read before there is a text, so it has the room of both
+        union
+        {
+            struct
+            {
+                char textFile[TEXT_SIZE];
+                alignas(4) uint8_t piece[PIECE];
+            };
+            uint8_t rom[TEXT_SIZE + PIECE];
+        };
     };
     static State *S = nullptr;
 
@@ -461,8 +475,9 @@ namespace MenuBrowser
         }
     }
 
-    // One step of the search. False: enough for this frame.
-    static bool search()
+    // One step of the search, in a frame that began at start and has limit us for it. False: enough
+    // for this frame.
+    static bool search(uint32_t start, uint32_t limit)
     {
         switch (S->step)
         {
@@ -515,24 +530,35 @@ namespace MenuBrowser
         }
         case Step::CRC:
         {
+            // As much as fits in this frame, by the time the last read took. In large pieces, and
+            // whole sectors after the first piece: every read costs the card a new command.
+            const uint32_t begin = time_us_32(), used = begin - start;
+            UINT sectors = !S->sectorUs ? ROM_SECTORS_MIN : used < limit ? (limit - used) / S->sectorUs : 0;
+            sectors = sectors < ROM_SECTORS_MIN ? ROM_SECTORS_MIN : sectors > ROM_SECTORS ? ROM_SECTORS : sectors;
+            const UINT size = sectors * SECTOR - (UINT)(S->at % SECTOR);
             UINT got;
-            if (!read(S->piece, PIECE, got))
+            if (!read(S->rom, size, got))
             {
                 noGame();
                 return false;
             }
-            S->crc = update_crc32(S->crc, S->piece, got);
+            S->crc = update_crc32(S->crc, S->rom, got);
             S->at += got;
+            const uint32_t now = time_us_32(), each = (now - begin) / sectors + 1;
+            S->sectorUs = each > 0xFFFF ? 0xFFFF : (uint16_t)each;
             const int progress = (int)(S->at * 100 / S->info.fsize);
             if (progress / 4 != S->game.progress / 4)
                 S->pending |= CARD;
             S->game.progress = progress;
-            if (got == PIECE && S->at < S->info.fsize)
-                return true;
+            if (got == size && S->at < S->info.fsize)
+                return now - start + ROM_SECTORS_MIN * each <= limit;
+            S->step = Step::KEEP; // in a frame of its own: a write takes the card longer than a read
+            return false;
+        }
+        case Step::KEEP:
             crcKeep();
             S->step = Step::TEXT;
             return false;
-        }
         case Step::TEXT:
             readText();
             openArt();
@@ -548,8 +574,8 @@ namespace MenuBrowser
 
     static void searchFrame()
     {
-        const uint32_t start = time_us_32();
-        while (search() && time_us_32() - start < FRAME_US)
+        const uint32_t start = time_us_32(), limit = S->look.music ? FRAME_US_MUSIC : FRAME_US;
+        while (search(start, limit) && time_us_32() - start < limit)
             ;
     }
 
@@ -776,6 +802,7 @@ namespace MenuBrowser
         S->selected = selected;
         S->entries = entries;
         S->pending |= lookChanges(look);
+        S->look.music = look.music;
         if (S->reveal != State::NONE)
         {
             draw(circleNow());

@@ -60,7 +60,7 @@ extern HostCard host;
 
 inline std::string hostPath(const char *p) { return p[0] == '/' ? host.card + p : host.folder + "/" + p; }
 inline uint64_t time_us_64() { return host.us; }
-inline uint32_t time_us_32() { return host.us += 1500; } // a 4 KB read takes about this
+inline uint32_t time_us_32() { return host.us += 2; }
 inline FRESULT f_stat(const char *p, FILINFO *i)
 {
     struct stat st;
@@ -99,6 +99,7 @@ inline FSIZE_t f_size(FIL *f)
 inline FRESULT f_read(FIL *f, void *to, UINT n, UINT *got)
 {
     host.reads++;
+    host.us += 300 + n * 8 / 20; // the command, then 20 MHz
     *got = (UINT)fread(to, 1, n, f->f);
     return ferror(f->f) ? FR_DISK_ERR : FR_OK;
 }

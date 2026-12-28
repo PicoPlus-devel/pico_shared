@@ -7575,6 +7575,7 @@ static void __attribute__((noinline)) browserFrame(Frens::RomLister &romlister)
                  EXT_AUDIO_IS_ENABLED ? (USE_PICO_EXTRAS_I2S ? "E" : "L") : "");
     getVersionString(look.version, sizeof(look.version));
     look.wide = settings.lcd.menuHideArt || !gfxArtOffered();
+    look.music = wavplayer::isPlaying();
 
     MenuBrowser::frame(romlister.GetEntries(), count, settings.firstVisibleRowINDEX, selected, look);
 }
