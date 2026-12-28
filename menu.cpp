@@ -5599,13 +5599,9 @@ int showSettingsMenu(bool calledFromGame)
             if (gfxArtOffered())
                 visibleIndices[visibleCount++] = MOPT_BOX_ART;
         }
-        // An application without a rom browser asks for the tune: it has no other place for it
-        if (i == MOPT_FONT_BACK_COLOR && graphic && (!calledFromGame || g_settings_visibility[MOPT_MENU_TUNE] > 0))
-        {
-            visibleIndices[visibleCount++] = MOPT_MENU_TUNE;
-        }
         if (i == MOPT_FONT_BACK_COLOR && graphic)
         {
+            visibleIndices[visibleCount++] = MOPT_MENU_TUNE;
             visibleIndices[visibleCount++] = MOPT_MENU_CLICKS;
         }
 #endif

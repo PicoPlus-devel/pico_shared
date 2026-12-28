@@ -53,7 +53,7 @@ enum MenuSettingsIndex {
     MOPT_TEAR_FREE,       // LCD (FRENS_LCD) only: tear-free display for apps that present their frames (display_sync.h). Listed under Screen Mode, see menu.cpp
     MOPT_REBOOT,          // Restart the board. The last option, always shown but not beside MOPT_REBOOT_TO_LOADER, see menu.cpp; -1 hides it
     MOPT_BOX_ART,         // Graphical menu, rom browser only: box art beside the list or the list alone, see menu.cpp
-    MOPT_MENU_TUNE,       // Graphical menu, rom browser only: the tune with the splash screen, see menu.cpp
+    MOPT_MENU_TUNE,       // Graphical menu: the tune with the splash screen, see menu.cpp
     MOPT_MENU_CLICKS,     // Graphical menu: a click when a button is pressed, see menu.cpp
     MOPT_SYSTEM_INFO,     // Graphical menu: version and memory. Always shown, before Date & time, see menu.cpp; -1 hides it
 #if LCD_ST7789
