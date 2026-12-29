@@ -292,6 +292,7 @@ namespace Frens
     void restoreScanlines();
     void *f_malloc(size_t size);
     void f_free(void *pMem);
+    bool fitsInMemory(size_t size); // f_malloc() panics without room: ask this first
     void *f_realloc(void *pMem, const size_t newSize);
     uint GetAvailableMemory();
 #if FRENS_GFX_MENU

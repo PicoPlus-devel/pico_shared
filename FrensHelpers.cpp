@@ -115,6 +115,9 @@ int maxRomSize = 0;
 int maxOversizeRomSize = 0; // see FrensHelpers.h
 extern char __StackLimit; // end of the heap region (linker script)
 
+// malloc() as it was before the SDK wrapped it: nullptr without room, no panic
+extern "C" void *__real_malloc(size_t size);
+
 namespace Frens
 {
     static uint32_t crcOfRom = 0;
@@ -1303,6 +1306,25 @@ const char *storage_get_flash_manufacturer_name(uint8_t manufacturerId)
 
     /// @brief frees memory allocated by f_malloc
     /// @param pMem
+    // Whether f_malloc() has room for this many bytes in one piece. Add what is
+    // needed after it: box art can take nearly all that a Pico has left.
+    bool fitsInMemory(size_t size)
+    {
+        size += 256;
+#if PICO_RP2350 && PSRAM_CS_PIN
+        if (isPsramEnabled())
+        {
+            PicoPlusPsram &psram_ = PicoPlusPsram::getInstance();
+            void *pMem = psram_.Malloc(size);
+            if (pMem)
+                psram_.Free(pMem);
+            return pMem != nullptr;
+        }
+#endif
+        void *pMem = __real_malloc(size);
+        free(pMem);
+        return pMem != nullptr;
+    }
     void f_free(void *pMem)
     {
         if (!pMem)
@@ -1755,9 +1777,12 @@ const char *storage_get_flash_manufacturer_name(uint8_t manufacturerId)
 #endif
                                 // Erase and flash. These disable interrupts around the
                                 // operation and preserve the startup flash timing.
-                                flashEraseSafe(ofs, bufsize);
-                                flashProgramSafe(ofs, buffer, bufsize);
-                                ofs += bufsize;
+                                // The last block only as far as the rom goes: a whole one
+                                // can pass the end of the flash, back into the program.
+                                const uint32_t count = (bytesRead + FLASH_SECTOR_SIZE - 1) & ~(FLASH_SECTOR_SIZE - 1);
+                                flashEraseSafe(ofs, count);
+                                flashProgramSafe(ofs, buffer, count);
+                                ofs += count;
                                 totalBytes += bytesRead;
                                 printf("%u/%llu bytes flashed\n", totalBytes,
                                        (unsigned long long)filesize);

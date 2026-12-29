@@ -2720,42 +2720,42 @@ void screenSaverWithArt(bool showdefault = false)
                 buffer = nullptr;
             }
             ClearScreen(settings.bgcolor);
-            if (showdefault == false)
+            fr = FR_DENIED;
+            // A picture that does not fit in the memory is skipped for another one
+            for (int tries = 0; !showdefault && tries < 8; tries++)
             {
                 fld = (char)(rand() % 15);
                 snprintf(PATH, (FF_MAX_LFN + 1) * sizeof(char), "/metadata/%s/images/160/%X", FrensSettings::getEmulatorTypeString(), fld);
                 printf("Scanning random folder: %s\n", PATH);
                 fr = Frens::pick_random_file_fullpath(PATH, CHOSEN, (FF_MAX_LFN + 1) * sizeof(char));
-            }
-            else
-            {
+                if (fr != FR_OK)
+                    break;
+                fr = f_open(&fil, CHOSEN, FA_READ);
+                if (fr != FR_OK)
+                {
+                    printf("Error opening %s: %d\n", CHOSEN, fr);
+                    printf("Loading built-in screensaver image\n");
+                    break;
+                }
+                if (Frens::fitsInMemory(f_size(&fil)))
+                    break;
+                printf("Skipping %s: %u bytes do not fit in the memory\n", CHOSEN, (unsigned)f_size(&fil));
+                f_close(&fil);
                 fr = FR_DENIED;
             }
             if (fr == FR_OK)
             {
-                fr = f_open(&fil, CHOSEN, FA_READ);
-                FSIZE_t fsize;
-                if (fr == FR_OK)
+                const FSIZE_t fsize = f_size(&fil);
+                buffer = (uint8_t *)Frens::f_malloc(fsize);
+                size_t r;
+                fr = f_read(&fil, buffer, fsize, &r);
+                if (fr != FR_OK || r != fsize)
                 {
-                    fsize = f_size(&fil);
-                    // printf("Reading %s, size: %u bytes\n", PATH, (unsigned)fsize);
-                    buffer = (uint8_t *)Frens::f_malloc(fsize);
-                    size_t r;
-                    fr = f_read(&fil, buffer, fsize, &r);
-                    if (fr != FR_OK || r != fsize)
-                    {
-                        printf("Error reading %s: %d, read %u bytes, expected %u bytes\n", PATH, fr, (unsigned)r, (unsigned)fsize);
-                        Frens::f_free(buffer);
-                        buffer = nullptr;
-                    }
-
-                    f_close(&fil);
+                    printf("Error reading %s: %d, read %u bytes, expected %u bytes\n", CHOSEN, fr, (unsigned)r, (unsigned)fsize);
+                    Frens::f_free(buffer);
+                    buffer = nullptr;
                 }
-                else
-                {
-                    printf("Error opening %s: %d\n", CHOSEN, fr);
-                    printf("Loading built-in screensaver image\n");
-                }
+                f_close(&fil);
             }
             if (fr != FR_OK || buffer == nullptr)
             {
@@ -2942,37 +2942,6 @@ int showartwork(uint32_t crc, FSIZE_t romsize)
     uint8_t *buffer = nullptr;
     char *metadatabuffer = nullptr;
     snprintf(CRC, sizeof(CRC), "%08X", crc);
-    snprintf(PATH, (FF_MAX_LFN + 1) * sizeof(char), ARTWORKFILE, FrensSettings::getEmulatorTypeString(), 160, CRC[0], CRC);
-    // open the image
-    fr = f_open(&fil, PATH, FA_READ);
-    FSIZE_t fsize;
-    if (fr == FR_OK)
-    {
-        fsize = f_size(&fil);
-        // printf("Reading %s, size: %u bytes\n", PATH, (unsigned)fsize);
-        buffer = (uint8_t *)Frens::f_malloc(fsize);
-        size_t r;
-        fr = f_read(&fil, buffer, fsize, &r);
-        if (fr != FR_OK || r != fsize)
-        {
-            printf("Error reading %s: %d, read %d bytes\n", PATH, fr, r);
-            Frens::f_free(buffer);
-            buffer = nullptr;
-        }
-
-        f_close(&fil);
-    }
-    else
-    {
-        printf("Error opening %s: %d\n", PATH, fr);
-    }
-    // first two bytes of buffer is width
-    int16_t width = buffer ? *((uint16_t *)buffer) : 0;
-    // next two bytes is height
-    int16_t height = buffer ? *((uint16_t *)(buffer + 2)) : 0;
-    uint16_t *imagebuffer = buffer ? (uint16_t *)(buffer + 4) : nullptr;
-    printf("Image size: %d x %d pixels\n", width, height);
-
     // open the file with metadata info
     snprintf(PATH, (FF_MAX_LFN + 1) * sizeof(char), METADDATAFILE, FrensSettings::getEmulatorTypeString(), CRC[0], CRC);
     fr = f_open(&fil, PATH, FA_READ);
@@ -2989,7 +2958,8 @@ int showartwork(uint32_t crc, FSIZE_t romsize)
             Frens::f_free(metadatabuffer);
             metadatabuffer = nullptr;
         }
-        metadatabuffer[fsize] = '\0';
+        else
+            metadatabuffer[fsize] = '\0';
         f_close(&fil);
     }
     else
@@ -2997,6 +2967,42 @@ int showartwork(uint32_t crc, FSIZE_t romsize)
         printf("Error opening %s: %d\n", PATH, fr);
         metadatabuffer = nullptr;
     }
+
+    // open the image, after the texts: it is skipped when it does not fit beside them
+    snprintf(PATH, (FF_MAX_LFN + 1) * sizeof(char), ARTWORKFILE, FrensSettings::getEmulatorTypeString(), 160, CRC[0], CRC);
+    fr = f_open(&fil, PATH, FA_READ);
+    FSIZE_t fsize;
+    if (fr == FR_OK)
+    {
+        fsize = f_size(&fil);
+        // printf("Reading %s, size: %u bytes\n", PATH, (unsigned)fsize);
+        if (Frens::fitsInMemory(fsize + DESC_SIZE + 4)) // the start of the description follows
+        {
+            buffer = (uint8_t *)Frens::f_malloc(fsize);
+            size_t r;
+            fr = f_read(&fil, buffer, fsize, &r);
+            if (fr != FR_OK || r != fsize)
+            {
+                printf("Error reading %s: %d, read %d bytes\n", PATH, fr, r);
+                Frens::f_free(buffer);
+                buffer = nullptr;
+            }
+        }
+        else // the texts are shown without the picture
+            printf("Skipping %s: %u bytes do not fit in the memory\n", PATH, (unsigned)fsize);
+
+        f_close(&fil);
+    }
+    else
+    {
+        printf("Error opening %s: %d\n", PATH, fr);
+    }
+    // first two bytes of buffer is width
+    int16_t width = buffer ? *((uint16_t *)buffer) : 0;
+    // next two bytes is height
+    int16_t height = buffer ? *((uint16_t *)(buffer + 2)) : 0;
+    uint16_t *imagebuffer = buffer ? (uint16_t *)(buffer + 4) : nullptr;
+    printf("Image size: %d x %d pixels\n", width, height);
     if (!metadatabuffer && !buffer)
     {
         // no metadata and no image, nothing to show
@@ -3052,7 +3058,7 @@ int showartwork(uint32_t crc, FSIZE_t romsize)
     }
     // printf("Release date: %s\n", releaseDate);
     // The start of the description; SELECT shows all of it
-    const int descRow = height == 0 ? 9 : 20;
+    const int descRow = 20; // below the picture and the texts beside it
     char *start = (char *)Frens::f_malloc(DESC_SIZE + 4);
     strcpy(start, desc);
     shortenText(start, SCREEN_COLS, SCREEN_ROWS - descRow);

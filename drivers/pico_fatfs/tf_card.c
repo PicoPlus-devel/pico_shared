@@ -460,7 +460,15 @@ DSTATUS disk_initialize (
     for (n = 10; n; n--) xchg_spi(0xFF);    /* Send 80 dummy clocks */
 
     ty = 0;
-    if (send_cmd(CMD0, 0) == 1) {           /* Put the card SPI/Idle state */
+    /* After a reset of the board in the middle of a read, the card is still sending that data
+       and misses CMD0: end the read and try again */
+    for (n = 5; (cmd = send_cmd(CMD0, 0)) != 1 && --n; ) {
+        CS_LOW();
+        send_cmd(CMD12, 0);
+        deselect();
+        for (BYTE i = 10; i; i--) xchg_spi(0xFF);
+    }
+    if (cmd == 1) {                         /* Put the card SPI/Idle state */
         t = _millis();
         if (send_cmd(CMD8, 0x1AA) == 1) {   /* SDv2? */
             for (n = 0; n < 4; n++) ocr[n] = xchg_spi(0xFF);    /* Get 32 bit return value of R7 resp */
