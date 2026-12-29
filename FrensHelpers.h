@@ -211,6 +211,10 @@ namespace Frens
     typedef void (*LineStreamFillFn)(int line, uint16_t *dst);
     void setLineStreamFill(LineStreamFillFn fn);
     bool lineStreamActive();
+    // From one line stream to the next without a frame in between: returns when core1 has shown
+    // the last line of the one before, whose memory can then be freed.
+    LineStreamFillFn getLineStreamFill();
+    void replaceLineStreamFill(LineStreamFillFn fn);
     // Stop DVI output and leave core1 idling, so core0 can block for as long as
     // it likes without the picture collapsing. Used by USB drive mode on
     // line-buffer DVI builds. One-way: the caller reboots afterwards. Defined

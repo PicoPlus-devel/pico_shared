@@ -867,6 +867,96 @@ void drawline(int scanline, int selectedRow, int w = 0, int h = 0, uint16_t *ima
     Frens::Video::lineEnd(ln, scanline);
 }
 
+// RP2040 with PicoDVI: core1 draws the text menu (menu_line.h)
+#define MENU_STREAM (FRENS_VIDEO_PICODVI && !FRENS_VIDEO_FB_RUNTIME)
+#if MENU_STREAM
+#include "menu_line.h"
+
+static Frens::LineStreamFillFn gameStream = nullptr; // of the game the settings were opened in
+
+// Hands the characters and the image to core1, right after the last line of a frame.
+static void __attribute__((noinline)) menuShow(int selectedRow, int w = 0, int h = 0, const uint16_t *image = nullptr, int imagex = 0, int imagey = 0, void (*whileWaiting)() = nullptr)
+{
+    MenuPicture *m = menuPicture;
+    if (m)
+    {
+        const uint32_t frame = m->frames;
+        while (m->frames == frame)
+            if (whileWaiting)
+                whileWaiting();
+    }
+    else
+    {
+        m = (MenuPicture *)Frens::f_malloc(sizeof(MenuPicture));
+        memset(m, 0, sizeof(*m));
+        for (int row = 0; row < FONT_CHAR_HEIGHT; row++)
+            for (int c = 0; c < FONT_N_CHARS; c++)
+                m->font[row * FONT_N_CHARS + c] = getcharslicefrom8x8font(FONT_FIRST_ASCII + c, row);
+        memcpy(m->palette, NesMenuPalette, sizeof(m->palette));
+    }
+    memcpy(m->cells, screenBuffer, SCREEN_ROWS * SCREEN_COLS * sizeof(charCell));
+    m->rows = SCREEN_ROWS;
+    m->cols = SCREEN_COLS;
+    m->rowOffset = s_rowOffset;
+    m->colOffset = s_colOffset;
+    m->marginColor = s_marginColor;
+    m->selectedRow = selectedRow;
+    m->selectedFg = m->palette[settingsActive ? CWHITE : settings.bgcolor];
+    m->selectedBg = m->palette[settingsActive ? CBLACK : settings.fgcolor];
+    m->moving = imagex || imagey;
+    m->image = w > 0 && w <= SCREENWIDTH && h > 0 && h <= SCREENHEIGHT ? image : nullptr;
+    m->imageW = w;
+    m->imageH = h;
+    m->imageX = m->moving ? imagex : s_colOffset * FONT_CHAR_WIDTH;
+    m->imageY = m->moving ? imagey : s_rowOffset * FONT_CHAR_HEIGHT;
+    if (!menuPicture)
+    {
+        menuPicture = m;
+        // An emulator that has its own picture goes on showing it until here
+        gameStream = Frens::getLineStreamFill();
+        if (gameStream)
+        {
+            Frens::replaceLineStreamFill(menuStreamLine);
+            return;
+        }
+        Frens::setLineStreamFill(menuStreamLine);
+        // Core1 waits for a line in the queue: give it one to see the change
+        Frens::Video::Line ln;
+        Frens::Video::lineBegin(ln, SCREENHEIGHT - 1);
+        memset(ln.px, 0, SCREENWIDTH * sizeof(WORD));
+        Frens::Video::lineEnd(ln, SCREENHEIGHT - 1);
+    }
+}
+
+// Before an image is freed: core1 would go on showing that memory
+static void menuHideImage()
+{
+    if (menuPicture)
+        menuPicture->image = nullptr;
+}
+
+// Back to the picture of the game, or to the queue of lines
+static void __attribute__((noinline)) menuStreamEnd()
+{
+    if (!menuPicture)
+        return;
+    if (gameStream)
+        Frens::replaceLineStreamFill(gameStream);
+    else
+    {
+        Frens::setLineStreamFill(nullptr);
+        while (Frens::lineStreamActive())
+            tight_loop_contents();
+    }
+    gameStream = nullptr;
+    Frens::f_free(menuPicture);
+    menuPicture = nullptr;
+}
+#else
+static inline void menuHideImage() {}
+static inline void menuStreamEnd() {}
+#endif
+
 void putText(int x, int y, const char *text, int fgcolor, int bgcolor, bool wraplines, int offset)
 {
 
@@ -1064,10 +1154,14 @@ void DrawScreen(int selectedRow, int w = 0, int h = 0, uint16_t *imagebuffer = n
         putText(17, optionsRow, s, settings.fgcolor, settings.bgcolor);
     }
 
+#if MENU_STREAM
+    menuShow(selectedRow, w, h, imagebuffer, imagex, imagey);
+#else
     for (auto line = 0; line < 240; line++)
     {
         drawline(line, selectedRow, w, h, imagebuffer, imagex, imagey);
     }
+#endif
 }
 
 void ClearScreen(int color)
@@ -1196,10 +1290,14 @@ static inline void drawAllLines(int selected)
     if (s_gfxShown)
         return;
 #endif
+#if MENU_STREAM
+    menuShow(selected);
+#else
     for (int lineNr = 0; lineNr < 240; ++lineNr)
     {
         drawline(lineNr, selected);
     }
+#endif
 }
 void waitForNoButtonPress()
 {
@@ -1223,6 +1321,7 @@ void menuPumpBlankFrames(int count)
     if (count > 10)
         count = 10;
 #endif
+    menuStreamEnd();
     int margintop = 0, marginbottom = 0;
     Frens::Video::marginsSuspend(margintop, marginbottom);
 #if FRENS_VIDEO_PICODVI
@@ -2324,11 +2423,15 @@ static bool showUsbDriveScreen()
             // line-buffer video path drawline() blocks waiting for a free buffer,
             // so that loop is where the frame's idle time actually is; pumping
             // here keeps transfers moving without disturbing frame pacing.
+#if MENU_STREAM
+            menuShow(-1, 0, 0, nullptr, 0, 0, Frens::usbMscTask);
+#else
             for (int lineNr = 0; lineNr < 240; ++lineNr)
             {
                 drawline(lineNr, -1);
                 Frens::usbMscTask();
             }
+#endif
         }
         // On the framebuffer paths drawing is nearly free and the wait sits in
         // Menu_LoadFrame() instead, which would cap tud_task() at 60 calls a
@@ -2716,6 +2819,7 @@ void screenSaverWithArt(bool showdefault = false)
         {
             if (buffer)
             {
+                menuHideImage();
                 Frens::f_free(buffer);
                 buffer = nullptr;
             }
@@ -2752,6 +2856,7 @@ void screenSaverWithArt(bool showdefault = false)
                 if (fr != FR_OK || r != fsize)
                 {
                     printf("Error reading %s: %d, read %u bytes, expected %u bytes\n", CHOSEN, fr, (unsigned)r, (unsigned)fsize);
+                    menuHideImage();
                     Frens::f_free(buffer);
                     buffer = nullptr;
                 }
@@ -2769,6 +2874,7 @@ void screenSaverWithArt(bool showdefault = false)
             if (width <= 0 || width > SCREENWIDTH || height <= 0 || height > SCREENHEIGHT)
             {
                 printf("Invalid image size: %d x %d pixels\n", width, height);
+                menuHideImage();
                 Frens::f_free(buffer);
                 buffer = nullptr;
                 Frens::f_free(PATH);
@@ -2794,6 +2900,7 @@ void screenSaverWithArt(bool showdefault = false)
         {
             if (buffer)
             {
+                menuHideImage();
                 Frens::f_free(buffer);
                 buffer = nullptr;
                 Frens::f_free(PATH);
@@ -2984,6 +3091,7 @@ int showartwork(uint32_t crc, FSIZE_t romsize)
             if (fr != FR_OK || r != fsize)
             {
                 printf("Error reading %s: %d, read %d bytes\n", PATH, fr, r);
+                menuHideImage();
                 Frens::f_free(buffer);
                 buffer = nullptr;
             }
@@ -3011,6 +3119,7 @@ int showartwork(uint32_t crc, FSIZE_t romsize)
         Frens::f_free(desc);
         if (buffer)
         {
+            menuHideImage();
             Frens::f_free(buffer);
             buffer = nullptr;
         }
@@ -3129,6 +3238,7 @@ int showartwork(uint32_t crc, FSIZE_t romsize)
     }
     if (buffer)
     {
+        menuHideImage();
         Frens::f_free(buffer);
     }
     if (metadatabuffer)
@@ -3196,6 +3306,7 @@ static void showLoadingScreen(const char *message = nullptr, int framesToWait = 
                     *line++ = CC(buffer[i]);
                 }
             }
+            menuHideImage();
             Frens::f_free(buffer);
             f_close(&fil);
             // sleep_ms(1500);
@@ -4150,6 +4261,7 @@ bool showSaveStateMenu(int (*savestatefunc)(const char *path), int (*loadstatefu
     Frens::PaceFrames60fps(true, true);
     //Frens::waitForVSync();
     printf("Exiting save state menu.\n");
+    menuStreamEnd();
     Frens::f_free(screenBuffer);
 #if FRENS_GFX_MENU
     MenuGfx::end();
@@ -5103,6 +5215,7 @@ static bool menuScreenBegin(int *margintop, int *marginbottom)
 
 static void menuScreenEnd(int margintop, int marginbottom, bool restoreMode)
 {
+    menuStreamEnd();
     Frens::f_free((void *)screenBuffer);
     screenBuffer = nullptr;
 #if FRENS_GFX_MENU
@@ -5247,6 +5360,7 @@ bool menuCassettePrompt(int wantRecord)
 #endif
     ClearScreen(CBLACK);
     waitForNoButtonPress();
+    menuStreamEnd();
     Frens::f_free((void *)screenBuffer);
     screenBuffer = nullptr;
 #if FRENS_GFX_MENU
@@ -7482,6 +7596,7 @@ int showSettingsMenu(bool calledFromGame)
 #endif
         ClearScreen(CBLACK); // Removes artifacts from previous screen
         waitForNoButtonPress();
+        menuStreamEnd();
         Frens::f_free((void *)screenBuffer);
         screenBuffer = nullptr;
 #if FRENS_GFX_MENU
@@ -8989,6 +9104,7 @@ void menu(const char *title, char *errorMessage, bool isFatal, bool showSplash, 
         };
         // Never return
     }
+    menuStreamEnd(); // not earlier: the empty screen stays while the settings are saved
     Frens::restoreScanlines();
     Frens::PaceFrames60fps(true, true); // reset frame pacing
     //Frens::waitForVSync();

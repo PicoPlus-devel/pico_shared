@@ -97,6 +97,7 @@ static bool paceTimerInited = false;
 // that never use line-streaming pay no SRAM for it.
 static volatile Frens::LineStreamFillFn lineStreamFill_ = nullptr;
 static volatile bool lineStreamActive_ = false;
+static volatile Frens::LineStreamFillFn lineStreamNow_ = nullptr; // the one core1 is using for this frame
 // Display park, for USB drive mode on line-buffer DVI builds (RP2040). Core0
 // cannot both feed the DVI line queue and block on SD transfers - five line
 // buffers give it about 317us of slack and a single 512-byte SD read already
@@ -1899,6 +1900,7 @@ const char *storage_get_flash_manufacturer_name(uint8_t manufacturerId)
                     // Raise vsync at frame start so the producer (core0) can
                     // phase-lock its render to this read pass (waitForVSync) and
                     // stay ahead of the read -> no crawling tear seam.
+                    lineStreamNow_ = fn;
                     lineStreamActive_ = true;
                     vsync = false;
                     for (int line = 0; line < SCREENHEIGHT; ++line)
@@ -1972,6 +1974,19 @@ const char *storage_get_flash_manufacturer_name(uint8_t manufacturerId)
         if (fn && !lineStreamScratch_)
             return; // allocation failed: stay in queue mode rather than deref null
         lineStreamFill_ = fn;
+    }
+
+    LineStreamFillFn getLineStreamFill()
+    {
+        return lineStreamFill_;
+    }
+
+    void replaceLineStreamFill(LineStreamFillFn fn)
+    {
+        const LineStreamFillFn before = lineStreamFill_;
+        setLineStreamFill(fn);
+        while (lineStreamNow_ == before)
+            tight_loop_contents();
     }
 
     bool lineStreamActive()
