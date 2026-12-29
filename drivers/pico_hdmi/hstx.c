@@ -511,6 +511,19 @@ bool hstx_setZoom(int mode, int x, int y, int w, int h)
     video_output_set_scanline_callback(zoom_scanline_callback);
     return true;
 }
+
+bool hstx_zoomArea(int *x0, int *y0, int *x1, int *y1)
+{
+    if (zoomMode == HSTX_ZOOM_OFF)
+        return false;
+    const int words = hstx_zoom_words(zoomMode, ((zoomWindow >> 16) & 0xFF) * 2); // one for each framebuffer pixel
+    const int lines = hstx_zoom_lines(zoomMode, zoomWindow >> 24);
+    *x0 = (HSTX_ZOOM_OUT_WORDS - words) / 2;
+    *x1 = *x0 + words;
+    *y0 = (HSTX_ZOOM_OUT_LINES - lines) / 4;
+    *y1 = VRes - *y0;
+    return true;
+}
 #endif
 
 // hstx_getframecounter(): hstx_pace.c

@@ -458,6 +458,15 @@ void lcd_video_around_changed(void)
     if (zoom_mode != HSTX_ZOOM_OFF)
         apply_view(false);
 }
+
+bool hstx_zoomArea(int *x0, int *y0, int *x1, int *y1)
+{
+    *x0 = (320 - zoom_w) / 2;
+    *y0 = (240 - zoom_h) / 2;
+    *x1 = *x0 + zoom_w;
+    *y1 = *y0 + zoom_h;
+    return zoom_mode != HSTX_ZOOM_OFF;
+}
 #endif
 
 void __not_in_flash_func(hstx_vsync_callbackfunc)(void)

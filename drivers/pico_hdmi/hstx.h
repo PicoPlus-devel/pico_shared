@@ -68,6 +68,9 @@ bool hstx_setFrameSizeStretched(int width, int height);
 // 320x240 layout only (not with hstx_setFrameSize). Returns false, with the
 // zoom off, if the window does not fit. HSTX_ZOOM_OFF switches it off.
 bool hstx_setZoom(int mode, int x, int y, int w, int h);
+// Where the magnified window is, in pixels of the framebuffer beside it: x0 to x1 - 1, y0 to y1 - 1.
+// false: there is none.
+bool hstx_zoomArea(int *x0, int *y0, int *x1, int *y1);
 #endif
 void hstx_init(bool dviOnly);
 void video_output_core1_run(void);

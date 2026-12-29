@@ -133,6 +133,7 @@ extern char __flash_binary_start;  // defined in linker script
 extern char __flash_binary_end; 
 extern int abSwapped;      // defined in hid_app.cpp
 
+struct side_bezel; // drivers/pico_hdmi/side_bezel.h
 namespace Frens
 {
 #if !HSTX && FRAMEBUFFERISPOSSIBLE
@@ -357,7 +358,7 @@ namespace Frens
     inline void flashProgressEnd(bool) {}
 #endif
     //extern volatile ProcessScanLineFunction processScanLineFunction;
-    void loadOverLay(const char *filename, const char *overlay);
+    void loadOverLay(const char *filename, const char *overlay, const struct side_bezel *sideBezel = nullptr);
     void clearOverLay();
     FRESULT pick_random_file_fullpath(const char *path, char *chosen, size_t bufsize);
     uint32_t getCrcOfLoadedRom();

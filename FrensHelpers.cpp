@@ -47,6 +47,9 @@
 #if FRENS_LCD_FB
 #include "lcd_video_ext.h"
 #endif
+#if HSTX && HSTX_ZOOM
+#include "side_bezel.h"
+#endif
 
 // Pico W devices use a GPIO on the WIFI chip for the LED,
 // so when building for Pico W, CYW43_WL_GPIO_LED_PIN will be defined
@@ -3370,7 +3373,8 @@ const char *storage_get_flash_manufacturer_name(uint8_t manufacturerId)
     /// If both file and memory overlay are not available, no overlay is loaded.
     /// @param filename
     /// @param overlay
-    void loadOverLay(const char *filename, const char *overlay)
+    /// @param sideBezel shown in place of overlay while the picture is magnified (hstx_setZoom, side_bezel.h)
+    void loadOverLay(const char *filename, const char *overlay, const struct side_bezel *sideBezel)
     {
 #if PICO_RP2350
         // Only possible when using framebuffer
@@ -3383,6 +3387,11 @@ const char *storage_get_flash_manufacturer_name(uint8_t manufacturerId)
         {
             ~Around() { lcd_video_around_changed(); }
         } around;
+#endif
+#if HSTX && HSTX_ZOOM
+        // A magnified picture leaves only the edge of the bezel visible
+        int x0, y0, x1, y1;
+        const bool isZoomed = hstx_zoomArea(&x0, &y0, &x1, &y1);
 #endif
 
         if (filename != nullptr)
@@ -3414,6 +3423,10 @@ const char *storage_get_flash_manufacturer_name(uint8_t manufacturerId)
                 }
                 f_close(&fil);
                 printf("Loaded overlay file %s: %d bytes\n", filename, br + 4);
+#if HSTX && HSTX_ZOOM
+                if (isZoomed)
+                    side_bezel_finish(Video::fbBase(), x0, y0, x1, y1);
+#endif
                 return;
             }
             else
@@ -3421,6 +3434,13 @@ const char *storage_get_flash_manufacturer_name(uint8_t manufacturerId)
                 printf("Cannot open overlay file %s: %d\n", filename, fr);
             }
         }
+#if HSTX && HSTX_ZOOM
+        if (isZoomed && sideBezel != nullptr)
+        {
+            side_bezel_draw(Video::fbBase(), x0, y0, x1, y1, sideBezel);
+            return;
+        }
+#endif
         if (overlay == nullptr)
         {
             printf("No overlay data provided\n");

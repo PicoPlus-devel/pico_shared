@@ -7,6 +7,7 @@
         add_subdirectory(${CMAKE_CURRENT_LIST_DIR}/../ili9341 ${CMAKE_CURRENT_BINARY_DIR}/ili9341)
         target_sources(pico_hdmi INTERFACE
                     ${CMAKE_CURRENT_LIST_DIR}/hstx_pace.c
+                    ${CMAKE_CURRENT_LIST_DIR}/side_bezel.c
                     ${CMAKE_CURRENT_LIST_DIR}/hstx_packet.c
                     ${CMAKE_CURRENT_LIST_DIR}/../pico_lcd/lcd_video.c
                     ${CMAKE_CURRENT_LIST_DIR}/../pico_lcd/lcd_audio.c
@@ -23,6 +24,7 @@
                     ${CMAKE_CURRENT_LIST_DIR}/hstx_data_island_queue.c
                     ${CMAKE_CURRENT_LIST_DIR}/hstx.c
                     ${CMAKE_CURRENT_LIST_DIR}/hstx_pace.c
+                    ${CMAKE_CURRENT_LIST_DIR}/side_bezel.c
             )
         target_include_directories(pico_hdmi INTERFACE
                     ${CMAKE_CURRENT_LIST_DIR}
