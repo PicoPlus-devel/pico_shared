@@ -7608,9 +7608,23 @@ static __force_inline void showRoms(Frens::RomLister &romlister)
     displayRoms(romlister, settings.firstVisibleRowINDEX);
 }
 
+// The selection is kept in the settings, but the list can have become shorter: games were removed
+// from the card, or the card comes from a board that lists more games. Then the first one.
+static void __attribute__((noinline)) keepSelectionInList(Frens::RomLister &romlister)
+{
+    const int index = settings.selectedRow - STARTROW + settings.firstVisibleRowINDEX;
+    if (index < 0 || index >= (int)romlister.Count() || settings.firstVisibleRowINDEX < 0)
+    {
+        settings.firstVisibleRowINDEX = 0;
+        settings.selectedRow = STARTROW;
+        settings.horzontalScrollIndex = 0;
+    }
+}
+
 // Back in the browser from another screen
 static __force_inline void backToRoms(Frens::RomLister &romlister)
 {
+    keepSelectionInList(romlister);
 #if FRENS_GFX_MENU
     if (Frens::Video::fbActive())
     {
