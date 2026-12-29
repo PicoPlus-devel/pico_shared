@@ -93,8 +93,9 @@ static bool paceTimerInited = false;
 // to the DMA instead of consuming the validLineQueue. lineStreamActive_ lets
 // the producer know core1 is in the callback loop before it tears down the
 // source buffer. Default null → unchanged queue behaviour (menu, other ports).
-// The scratch line is allocated on demand by setLineStreamFill() so projects
-// that never use line-streaming pay no SRAM for it.
+// The scratch line is allocated by initDVandAudio() where the text menu needs it
+// anyway, and elsewhere on demand by setLineStreamFill(), so projects that never
+// use line-streaming pay no SRAM for it.
 static volatile Frens::LineStreamFillFn lineStreamFill_ = nullptr;
 static volatile bool lineStreamActive_ = false;
 static volatile Frens::LineStreamFillFn lineStreamNow_ = nullptr; // the one core1 is using for this frame
@@ -1943,6 +1944,14 @@ const char *storage_get_flash_manufacturer_name(uint8_t manufacturerId)
         }
     }
 
+    // The line core1 draws in line-stream mode (SRAM, for fast core1 reads). Kept allocated and
+    // reused across games: freeing it would race core1 still finishing a frame.
+    static void allocateLineStreamScratch()
+    {
+        if (!lineStreamScratch_)
+            lineStreamScratch_ = (uint16_t *)malloc(640 * sizeof(uint16_t));
+    }
+
     // Stop the DVI output and leave core1 idling. Returns once core1 has
     // acknowledged, so the caller knows the serialisers are really off. No-op
     // where core1 does not drive a line-buffer display.
@@ -1964,13 +1973,8 @@ const char *storage_get_flash_manufacturer_name(uint8_t manufacturerId)
 
     void setLineStreamFill(LineStreamFillFn fn)
     {
-        if (fn && !lineStreamScratch_)
-        {
-            // Allocate the per-line scratch (SRAM, for fast core1 reads) on
-            // first use. Kept allocated and reused across games — not freed on
-            // unregister, which would race core1 still finishing a frame.
-            lineStreamScratch_ = (uint16_t *)malloc(640 * sizeof(uint16_t));
-        }
+        if (fn)
+            allocateLineStreamScratch();
         if (fn && !lineStreamScratch_)
             return; // allocation failed: stay in queue mode rather than deref null
         lineStreamFill_ = fn;
@@ -2311,6 +2315,11 @@ const char *storage_get_flash_manufacturer_name(uint8_t manufacturerId)
         // dvi_->setScanLine(true);
         // 空サンプル詰めとく
         dvi_->getAudioRingBuffer().advanceWritePointer(255);
+#if !FRENS_VIDEO_FB_RUNTIME
+        // The text menu always needs this line. Taken here it lies below all that comes and goes;
+        // taken by the first game it would stay behind in the middle of the free memory.
+        allocateLineStreamScratch();
+#endif
 #else
         // Already running when a write into flash showed its progress screen.
         if (!hstxStarted)
