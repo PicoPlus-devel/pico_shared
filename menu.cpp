@@ -2724,7 +2724,7 @@ void screenSaverWithArt(bool showdefault = false)
             // A picture that does not fit in the memory is skipped for another one
             for (int tries = 0; !showdefault && tries < 8; tries++)
             {
-                fld = (char)(rand() % 15);
+                fld = (char)(rand() % 16);
                 snprintf(PATH, (FF_MAX_LFN + 1) * sizeof(char), "/metadata/%s/images/160/%X", FrensSettings::getEmulatorTypeString(), fld);
                 printf("Scanning random folder: %s\n", PATH);
                 fr = Frens::pick_random_file_fullpath(PATH, CHOSEN, (FF_MAX_LFN + 1) * sizeof(char));
