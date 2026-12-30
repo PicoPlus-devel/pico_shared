@@ -52,6 +52,12 @@ bool lcd_video_get_invert(void);
 // Returns once no send reads the old mapping. The array must stay valid while in use.
 void lcd_video_set_rowmap_sync(const int16_t *rowmap);
 
+#if HSTX_ZOOM
+// The part of the framebuffer beside a magnified picture (hstx_setZoom()) was drawn anew: a bezel.
+// It is not sent with every frame, only when the zoom is set and by this call.
+void lcd_video_around_changed(void);
+#endif
+
 // The screen rectangle the framebuffer rectangle (x, y, w, h) is shown in.
 lcd_rect_t lcd_video_fb_to_screen(int x, int y, int w, int h);
 

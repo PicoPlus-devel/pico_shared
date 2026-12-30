@@ -23,6 +23,11 @@ namespace volumetune
         playing = false;
     }
 
+    bool active()
+    {
+        return playing;
+    }
+
     int16_t nextSample()
     {
         return tune.nextSample();

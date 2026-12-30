@@ -133,6 +133,7 @@ extern char __flash_binary_start;  // defined in linker script
 extern char __flash_binary_end; 
 extern int abSwapped;      // defined in hid_app.cpp
 
+struct side_bezel; // drivers/pico_hdmi/side_bezel.h
 namespace Frens
 {
 #if !HSTX && FRAMEBUFFERISPOSSIBLE
@@ -211,6 +212,10 @@ namespace Frens
     typedef void (*LineStreamFillFn)(int line, uint16_t *dst);
     void setLineStreamFill(LineStreamFillFn fn);
     bool lineStreamActive();
+    // From one line stream to the next without a frame in between: returns when core1 has shown
+    // the last line of the one before, whose memory can then be freed.
+    LineStreamFillFn getLineStreamFill();
+    void replaceLineStreamFill(LineStreamFillFn fn);
     // Stop DVI output and leave core1 idling, so core0 can block for as long as
     // it likes without the picture collapsing. Used by USB drive mode on
     // line-buffer DVI builds. One-way: the caller reboots afterwards. Defined
@@ -261,7 +266,22 @@ namespace Frens
     // isPsramEnabled() is then false on a board with PSRAM too.
     bool isPsramDisabledBySetting();
     void *flashromtoPsram(char *selectdRom, bool swapbytes, uint32_t &crc, int crcOffset);
-    void PaceFrames60fps(bool init, bool usePicoDVIvsyncWait = false);
+    // Waits for the next frame. HSTX and LCD: 59.83 frames per second, the PC Engine's speed, on a
+    // 60 Hz display: one frame in about 344 lasts two pictures. An application that sends 735
+    // samples a frame has none for the second one, a gap of 15 ms every 5.7 seconds. So with
+    // everyVsync = true: exactly one frame per picture. No difference with PicoDVI.
+    void PaceFrames60fps(bool init, bool usePicoDVIvsyncWait = false, bool everyVsync = false);
+    // For an application that paces with everyVsync and makes n samples a frame: how many to send
+    // for this one, up to 8 more or less, so that the output neither runs dry nor overflows. Send
+    // sample i * n / count for i = 0 .. count - 1. Call it, and send, right after
+    // PaceFrames60fps(): the level it goes by is that of this moment in the frame. toDac: the
+    // samples go to the DAC (EXT_AUDIO_ENQUEUE_SAMPLE), not to hstx_push_audio_sample(). Returns n
+    // with PicoDVI, on the RP2040, and where only the PWM output plays, which has its own reserve.
+#if HSTX
+    int soundFrameSamples(int n, bool toDac);
+#else
+    inline int soundFrameSamples(int n, bool) { return n; }
+#endif
     // Optional task run repeatedly while PaceFrames60fps is waiting out slack
     // before the next frame (framebuffer DVI path only). Lets the otherwise
     // idle wait do useful work — e.g. prefetch CD audio sectors from SD — so it
@@ -277,8 +297,20 @@ namespace Frens
     void restoreScanlines();
     void *f_malloc(size_t size);
     void f_free(void *pMem);
+    bool fitsInMemory(size_t size); // f_malloc() panics without room: ask this first
     void *f_realloc(void *pMem, const size_t newSize);
     uint GetAvailableMemory();
+#if FRENS_GFX_MENU
+    // Sizes in KB, for the System info screen
+    struct StorageInfo
+    {
+        uint32_t cardSize, cardFree;   // size 0: the card cannot be read
+        uint32_t flashSize, flashFree; // free: the room for a game, also when one is stored there
+        uint32_t psramSize, psramFree; // size 0: none, or switched off
+        uint32_t sramSize, sramFree;   // free: what malloc() can still give
+    };
+    void getStorageInfo(StorageInfo &info);
+#endif
     void dumpHeapStats(const char *tag);
     // Claims all heap RAM once so malloc never needs sbrk again (see FrensHelpers.cpp).
     // initAll() does it on every board, so an emulator does not need to call it.
@@ -297,6 +329,10 @@ namespace Frens
     // boot2. They disable interrupts around the operation themselves.
     void flashEraseSafe(uint32_t flashOffset, size_t count);
     void flashProgramSafe(uint32_t flashOffset, const uint8_t *data, size_t count);
+#if FRENS_GFX_MENU
+    // How long the video has been running. A monitor shows nothing for the first seconds.
+    uint64_t videoRunningUs();
+#endif
     // A progress screen for a write into flash before the game starts: the rom
     // in flashrom(), an arcade port's ROM set in its flash cache. HSTX and the
     // RP2040 LCD only: their scan-out (HSTX) or line engine (LCD) runs from
@@ -307,20 +343,23 @@ namespace Frens
     // Update takes the bytes written so far and the total. End shows 100% and
     // "Done" when ok, until at least 4.5 s after Begin started the video (a
     // monitor needs that long to show the new signal), then clears the screen,
-    // so nothing is left around the game picture.
+    // so nothing is left around the game picture. compact: rows 97 to 189 only,
+    // for flashstore.cpp, whose copy uses the others (the graphical menu's box;
+    // the text screen always fits).
     // Call them between flashEraseSafe()/flashProgramSafe() calls, never from
     // inside one.
 #if HSTX || FRENS_LCD_LINES
-    void flashProgressBegin(const char *title, const char *name);
+    void flashProgressBegin(const char *title, const char *name, bool compact = false);
     void flashProgressUpdate(uint32_t done, uint32_t total);
     void flashProgressEnd(bool ok);
 #else
-    inline void flashProgressBegin(const char *, const char *) {}
+    inline void flashProgressBegin(const char *, const char *, bool = false) {}
     inline void flashProgressUpdate(uint32_t, uint32_t) {}
     inline void flashProgressEnd(bool) {}
 #endif
     //extern volatile ProcessScanLineFunction processScanLineFunction;
-    void loadOverLay(const char *filename, const char *overlay);
+    void loadOverLay(const char *filename, const char *overlay, const struct side_bezel *sideBezel = nullptr);
+    void clearOverLay();
     FRESULT pick_random_file_fullpath(const char *path, char *chosen, size_t bufsize);
     uint32_t getCrcOfLoadedRom();
     bool fileExists(const char *filename);
@@ -351,6 +390,8 @@ namespace Frens
     //       the picker; the bootloader should then skip its resume jump.
     bool isLaunchedFromBootloader();
     void rebootToBootloader();
+    // Restarts the board as after power on: the splash screen and the menu, under pico-bootLoader its picker.
+    void reboot();
     void markLaunchedFromBootloader();
     bool consumeReturnToBootloaderRequest();
 

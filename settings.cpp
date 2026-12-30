@@ -228,7 +228,10 @@ namespace FrensSettings
         settings.flags.reserved = 0;  // clear spare bits
         settings.lcd.view = (uint8_t)LcdView::ORIGINAL;
         settings.lcd.tearFree = 0; // default: continuous refresh, faster
-        settings.lcd.reserved = 0;
+        settings.lcd.menuNoTune = 0; // default: the tune with the splash screen
+        settings.lcd.menuClicks = 0; // default: no clicks
+        settings.lcd.menuTheme = 0; // default: dark
+        settings.lcd.menuHideArt = 0; // default: box art beside the list
         if (emulatorType == emulators::ARCADE)
         {
             // All arcade games share one settings file, so they share one currentDir as well.

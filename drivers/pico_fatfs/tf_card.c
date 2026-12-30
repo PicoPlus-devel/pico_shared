@@ -1,3 +1,4 @@
+#include <string.h>
 #include "tf_card.h"
 
 #include "ff.h"
@@ -296,9 +297,10 @@ void rcvr_spi_multi (
     if (_config.spi_inst != NULL) {
         spi_read_blocking(_config.spi_inst, 0xff, b, btr);
     } else {
-        uint8_t src[btr];
-        for (int i = 0; i < btr; i++) { src[i] = 0xff; }
-        pio_spi_write8_read8_blocking(&_pio_spi, src, b, btr);
+        // The 0xff to send are in the buffer itself: a byte has been sent before the one received in
+        // its place is stored. Not in an array on the stack, which is 4 KB: a block is 512 bytes.
+        memset(b, 0xff, btr);
+        pio_spi_write8_read8_blocking(&_pio_spi, b, b, btr);
     }
 }
 
@@ -458,7 +460,15 @@ DSTATUS disk_initialize (
     for (n = 10; n; n--) xchg_spi(0xFF);    /* Send 80 dummy clocks */
 
     ty = 0;
-    if (send_cmd(CMD0, 0) == 1) {           /* Put the card SPI/Idle state */
+    /* After a reset of the board in the middle of a read, the card is still sending that data
+       and misses CMD0: end the read and try again */
+    for (n = 5; (cmd = send_cmd(CMD0, 0)) != 1 && --n; ) {
+        CS_LOW();
+        send_cmd(CMD12, 0);
+        deselect();
+        for (BYTE i = 10; i; i--) xchg_spi(0xFF);
+    }
+    if (cmd == 1) {                         /* Put the card SPI/Idle state */
         t = _millis();
         if (send_cmd(CMD8, 0x1AA) == 1) {   /* SDv2? */
             for (n = 0; n < 4; n++) ocr[n] = xchg_spi(0xFF);    /* Get 32 bit return value of R7 resp */

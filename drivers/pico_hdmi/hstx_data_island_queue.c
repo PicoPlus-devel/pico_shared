@@ -56,6 +56,7 @@ void hstx_di_queue_init(void)
         di_ring_buffer = (hstx_data_island_t *)malloc(DI_RING_BUFFER_SIZE * sizeof(hstx_data_island_t));
     }
 #endif
+    hstx_encode_audio_init();
     // Build a single silent audio packet. frame_count=4 (NOT 0): frame 0
     // would set the IEC 60958 block-start B flag, so every underrun
     // insertion would reset the sink's channel-status block sync mid-stream.
@@ -88,6 +89,19 @@ bool __not_in_flash_func(hstx_di_queue_push)(const hstx_data_island_t *island)
     __dmb();
     di_ring_head = next_head;
     return true;
+}
+
+uint32_t *__not_in_flash_func(hstx_di_queue_claim)(void)
+{
+    if ((di_ring_head + 1) % DI_RING_BUFFER_SIZE == di_ring_tail)
+        return NULL;
+    return di_ring_buffer[di_ring_head].words;
+}
+
+void __not_in_flash_func(hstx_di_queue_commit)(void)
+{
+    __dmb(); // the payload before the head, as in hstx_di_queue_push()
+    di_ring_head = (di_ring_head + 1) % DI_RING_BUFFER_SIZE;
 }
 
 uint32_t __not_in_flash_func(hstx_di_queue_get_level)(void)

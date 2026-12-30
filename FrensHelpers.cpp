@@ -42,9 +42,13 @@
 #include "rtc.h"
 #if HSTX || FRENS_LCD_LINES
 #include "progress_bar.h"
+#include "menu_gfx.h"
 #endif
 #if FRENS_LCD_FB
 #include "lcd_video_ext.h"
+#endif
+#if HSTX && HSTX_ZOOM
+#include "side_bezel.h"
 #endif
 
 // Pico W devices use a GPIO on the WIFI chip for the LED,
@@ -92,10 +96,12 @@ static bool paceTimerInited = false;
 // to the DMA instead of consuming the validLineQueue. lineStreamActive_ lets
 // the producer know core1 is in the callback loop before it tears down the
 // source buffer. Default null → unchanged queue behaviour (menu, other ports).
-// The scratch line is allocated on demand by setLineStreamFill() so projects
-// that never use line-streaming pay no SRAM for it.
+// The scratch line is allocated by initDVandAudio() where the text menu needs it
+// anyway, and elsewhere on demand by setLineStreamFill(), so projects that never
+// use line-streaming pay no SRAM for it.
 static volatile Frens::LineStreamFillFn lineStreamFill_ = nullptr;
 static volatile bool lineStreamActive_ = false;
+static volatile Frens::LineStreamFillFn lineStreamNow_ = nullptr; // the one core1 is using for this frame
 // Display park, for USB drive mode on line-buffer DVI builds (RP2040). Core0
 // cannot both feed the DVI line queue and block on SD transfers - five line
 // buffers give it about 317us of slack and a single 512-byte SD read already
@@ -113,6 +119,9 @@ uintptr_t ROM_FILE_ADDR = 0;
 int maxRomSize = 0;
 int maxOversizeRomSize = 0; // see FrensHelpers.h
 extern char __StackLimit; // end of the heap region (linker script)
+
+// malloc() as it was before the SDK wrapped it: nullptr without room, no panic
+extern "C" void *__real_malloc(size_t size);
 
 namespace Frens
 {
@@ -173,6 +182,14 @@ namespace Frens
     void rebootToBootloader()
     {
         watchdog_hw->scratch[LOADER_RETURN_SCRATCH] = LOADER_RETURN_MAGIC;
+        watchdog_reboot(0, 0, 0);
+        for (;;) tight_loop_contents();
+    }
+
+    void reboot()
+    {
+        resetWifi();
+        // Not watchdog_enable(): that one marks a restart to start the game in flash
         watchdog_reboot(0, 0, 0);
         for (;;) tight_loop_contents();
     }
@@ -517,7 +534,7 @@ const char *storage_get_flash_manufacturer_name(uint8_t manufacturerId)
 #if 1
     /// @brief Poor way to pace frames to 60fps
     /// @param init
-    void PaceFrames60fps(bool init, bool usePicoDVIvsyncWait)
+    void PaceFrames60fps(bool init, bool usePicoDVIvsyncWait, bool everyVsync)
     {
 #if !HSTX
 #if USE_PCE_FRAMEBUFFER_PACING
@@ -600,8 +617,40 @@ const char *storage_get_flash_manufacturer_name(uint8_t manufacturerId)
         }
 #endif
 #else
-        hstx_paceFrame(init);
+        if (everyVsync)
+            hstx_paceVsync(init);
+        else
+            hstx_paceFrame(init);
 #endif
+    }
+#endif
+#if HSTX
+    int soundFrameSamples(int n, bool toDac)
+    {
+        int level, target; // samples not played yet, and how many there should be
+#if EXT_AUDIO_IS_ENABLED
+        if (toDac || FRENS_LCD) // an LCD board plays hstx_push_audio_sample() on its DAC
+        {
+            // At least a block of the DMA has to be there when it ends, and the n samples have to
+            // fit while a block that is nearly played still takes its place in the ring.
+            level = EXT_AUDIO_GET_QUEUED();
+            target = (I2S_AUDIO_RING_SIZE - n) / 2;
+        }
+        else
+#endif
+        {
+#if FRENS_LCD
+            return n;
+#else
+            level = (int)hstx_di_queue_get_level() * 4;
+            target = (HSTX_AUDIO_DI_HIGH_WATERMARK * 4 - n) / 2;
+#endif
+        }
+        if (level < 0)
+            return n; // unknown
+        const int d = std::max(target, 0) - level;
+        // Both clocks come from the same crystal: once the level is right, it stays so.
+        return d > -12 && d < 12 ? n : n + std::clamp(d / 8, -8, 8);
     }
 #endif
     //
@@ -847,6 +896,33 @@ const char *storage_get_flash_manufacturer_name(uint8_t manufacturerId)
         }
         snprintf(fstype, fstypeSize, "%s %sSPI %7.2fGB Free:%7.2fGB", base, fatfsUsesPioSpi ? "PIO " : "", totalSpace / 1024.0 / 1024.0, freeSpace / 1024.0 / 1024.0);
     }
+
+#if FRENS_GFX_MENU
+    void getStorageInfo(StorageInfo &info)
+    {
+        FATFS *card;
+        DWORD clusters;
+        info = {};
+        // FatFs keeps the count up to date once it is known, so this does not read the card again
+        if (f_getfree("", &clusters, &card) == FR_OK)
+        {
+            info.cardSize = (uint32_t)((uint64_t)(card->n_fatent - 2) * card->csize / 2);
+            info.cardFree = (uint32_t)((uint64_t)clusters * card->csize / 2);
+        }
+        // As initAll() does for a board without PSRAM: a game goes behind the program and FlashParams
+        const uint32_t flash = storage_get_flash_capacity();
+        const uint32_t used = FLASHPARAM_ADDRESS + FLASH_SECTOR_SIZE - XIP_BASE + FLASH_RESERVED_TOP;
+        info.flashSize = flash / 1024;
+        info.flashFree = flash > used ? (flash - used) / 1024 : 0;
+        if (isPsramEnabled())
+        {
+            info.psramSize = psramMemorySize / 1024;
+            info.psramFree = GetAvailableMemory() / 1024;
+        }
+        info.sramSize = (SRAM_END - SRAM_BASE) / 1024;
+        info.sramFree = mallinfo().fordblks / 1024; // claimHeap() took all of the heap's room
+    }
+#endif
 
     // Initialize the SD card
     bool initSDCard()
@@ -1235,6 +1311,25 @@ const char *storage_get_flash_manufacturer_name(uint8_t manufacturerId)
 
     /// @brief frees memory allocated by f_malloc
     /// @param pMem
+    // Whether f_malloc() has room for this many bytes in one piece. Add what is
+    // needed after it: box art can take nearly all that a Pico has left.
+    bool fitsInMemory(size_t size)
+    {
+        size += 256;
+#if PICO_RP2350 && PSRAM_CS_PIN
+        if (isPsramEnabled())
+        {
+            PicoPlusPsram &psram_ = PicoPlusPsram::getInstance();
+            void *pMem = psram_.Malloc(size);
+            if (pMem)
+                psram_.Free(pMem);
+            return pMem != nullptr;
+        }
+#endif
+        void *pMem = __real_malloc(size);
+        free(pMem);
+        return pMem != nullptr;
+    }
     void f_free(void *pMem)
     {
         if (!pMem)
@@ -1687,9 +1782,12 @@ const char *storage_get_flash_manufacturer_name(uint8_t manufacturerId)
 #endif
                                 // Erase and flash. These disable interrupts around the
                                 // operation and preserve the startup flash timing.
-                                flashEraseSafe(ofs, bufsize);
-                                flashProgramSafe(ofs, buffer, bufsize);
-                                ofs += bufsize;
+                                // The last block only as far as the rom goes: a whole one
+                                // can pass the end of the flash, back into the program.
+                                const uint32_t count = (bytesRead + FLASH_SECTOR_SIZE - 1) & ~(FLASH_SECTOR_SIZE - 1);
+                                flashEraseSafe(ofs, count);
+                                flashProgramSafe(ofs, buffer, count);
+                                ofs += count;
                                 totalBytes += bytesRead;
                                 printf("%u/%llu bytes flashed\n", totalBytes,
                                        (unsigned long long)filesize);
@@ -1806,6 +1904,7 @@ const char *storage_get_flash_manufacturer_name(uint8_t manufacturerId)
                     // Raise vsync at frame start so the producer (core0) can
                     // phase-lock its render to this read pass (waitForVSync) and
                     // stay ahead of the read -> no crawling tear seam.
+                    lineStreamNow_ = fn;
                     lineStreamActive_ = true;
                     vsync = false;
                     for (int line = 0; line < SCREENHEIGHT; ++line)
@@ -1848,6 +1947,14 @@ const char *storage_get_flash_manufacturer_name(uint8_t manufacturerId)
         }
     }
 
+    // The line core1 draws in line-stream mode (SRAM, for fast core1 reads). Kept allocated and
+    // reused across games: freeing it would race core1 still finishing a frame.
+    static void allocateLineStreamScratch()
+    {
+        if (!lineStreamScratch_)
+            lineStreamScratch_ = (uint16_t *)malloc(640 * sizeof(uint16_t));
+    }
+
     // Stop the DVI output and leave core1 idling. Returns once core1 has
     // acknowledged, so the caller knows the serialisers are really off. No-op
     // where core1 does not drive a line-buffer display.
@@ -1869,16 +1976,24 @@ const char *storage_get_flash_manufacturer_name(uint8_t manufacturerId)
 
     void setLineStreamFill(LineStreamFillFn fn)
     {
-        if (fn && !lineStreamScratch_)
-        {
-            // Allocate the per-line scratch (SRAM, for fast core1 reads) on
-            // first use. Kept allocated and reused across games — not freed on
-            // unregister, which would race core1 still finishing a frame.
-            lineStreamScratch_ = (uint16_t *)malloc(640 * sizeof(uint16_t));
-        }
+        if (fn)
+            allocateLineStreamScratch();
         if (fn && !lineStreamScratch_)
             return; // allocation failed: stay in queue mode rather than deref null
         lineStreamFill_ = fn;
+    }
+
+    LineStreamFillFn getLineStreamFill()
+    {
+        return lineStreamFill_;
+    }
+
+    void replaceLineStreamFill(LineStreamFillFn fn)
+    {
+        const LineStreamFillFn before = lineStreamFill_;
+        setLineStreamFill(fn);
+        while (lineStreamNow_ == before)
+            tight_loop_contents();
     }
 
     bool lineStreamActive()
@@ -2162,8 +2277,17 @@ const char *storage_get_flash_manufacturer_name(uint8_t manufacturerId)
     }
 #endif
 
+#if FRENS_GFX_MENU
+    static uint64_t videoStartUs = 0; // 0: not running yet
+    uint64_t videoRunningUs() { return videoStartUs ? time_us_64() - videoStartUs : 0; }
+#endif
+
     void initDVandAudio(int marginTop, int marginBottom, size_t audioBufferSize)
     {
+#if FRENS_GFX_MENU
+        if (!videoStartUs)
+            videoStartUs = time_us_64();
+#endif
 #if FRENS_LCD_LINES
         // The RP2040 LCD: the panel and core1 come up here, unless a write into flash
         // (flashProgressBegin()) started them already.
@@ -2194,6 +2318,11 @@ const char *storage_get_flash_manufacturer_name(uint8_t manufacturerId)
         // dvi_->setScanLine(true);
         // 空サンプル詰めとく
         dvi_->getAudioRingBuffer().advanceWritePointer(255);
+#if !FRENS_VIDEO_FB_RUNTIME
+        // The text menu always needs this line. Taken here it lies below all that comes and goes;
+        // taken by the first game it would stay behind in the middle of the free memory.
+        allocateLineStreamScratch();
+#endif
 #else
         // Already running when a write into flash showed its progress screen.
         if (!hstxStarted)
@@ -2248,7 +2377,38 @@ const char *storage_get_flash_manufacturer_name(uint8_t manufacturerId)
             fb[i] = colour;
     }
 
-    void flashProgressBegin(const char *title, const char *name)
+#if FRENS_GFX_MENU
+    static bool flashProgressCompact = false;
+
+    // The line the drawing needs is taken for one drawing at a time, and not from f_malloc(),
+    // which panics: a game may have filled PSRAM by now. The screen then stays as it is.
+    static void flashProgressDraw(MenuGfx::Progress p, bool all)
+    {
+        p.compact = flashProgressCompact;
+        const size_t size = MenuGfx::WIDTH * sizeof(frens_pixel_t);
+        const bool menuOpen = MenuGfx::isOpen();
+        frens_pixel_t *line = nullptr;
+        if (!menuOpen)
+        {
+#if PSRAM_CS_PIN
+            line = (frens_pixel_t *)(isPsramEnabled() ? PicoPlusPsram::getInstance().Malloc(size) : malloc(size));
+#else
+            line = (frens_pixel_t *)malloc(size);
+#endif
+            if (!line)
+                return;
+        }
+        MenuGfx::begin([](int y) { return Video::fbLine(y); }, settings.lcd.menuTheme, 0, 0, line);
+        MenuGfx::drawProgress(p, all);
+        if (!menuOpen)
+        {
+            MenuGfx::end();
+            f_free(line);
+        }
+    }
+#endif
+
+    void flashProgressBegin(const char *title, const char *name, bool compact)
     {
         // Inside initAll() the video normally starts after the flash write;
         // start it now. The settings are loaded by then, so it comes up in the
@@ -2259,24 +2419,36 @@ const char *storage_get_flash_manufacturer_name(uint8_t manufacturerId)
             hstx_init(settings.flags.useDVIModeForHDMI);
             hstxStarted = true;
             flashProgressVideoStartUs = time_us_64();
+#if FRENS_GFX_MENU
+            videoStartUs = flashProgressVideoStartUs;
+#endif
         }
         flashProgressShown = true;
+#if FRENS_GFX_MENU
+        flashProgressCompact = compact;
+        flashProgressDraw({title, name, 0, 0, false}, true);
+#else
         flashProgressFill(FP_COL_BG);
         progress_bar_draw_text(96, title, FP_COL_TEXT, FP_COL_BG);
         progress_bar_draw_text(112, name, FP_COL_TEXT, FP_COL_BG);
         progress_bar_draw_text(128, "Do not power off.", FP_COL_TEXT, FP_COL_BG);
         progress_bar_draw(0, 100, FP_COL_FILL, FP_COL_BG, FP_COL_TEXT);
+#endif
     }
 
     void flashProgressUpdate(uint32_t done, uint32_t total)
     {
         if (!flashProgressShown)
             return;
+#if FRENS_GFX_MENU
+        flashProgressDraw({nullptr, nullptr, done, total, false}, false);
+#else
         char st[40];
         snprintf(st, sizeof(st), "Writing %lu/%lu KB", (unsigned long)(done / 1024),
                  (unsigned long)((total + 1023) / 1024));
         progress_bar_draw_status(st, FP_COL_TEXT, FP_COL_BG);
         progress_bar_draw(done, total, FP_COL_FILL, FP_COL_BG, FP_COL_TEXT);
+#endif
     }
 
     void flashProgressEnd(bool ok)
@@ -2287,8 +2459,12 @@ const char *storage_get_flash_manufacturer_name(uint8_t manufacturerId)
         {
             // An arcade cache counts the bytes it programs against the size of
             // the slot it erased, which ends a little short of 100%.
+#if FRENS_GFX_MENU
+            flashProgressDraw({nullptr, nullptr, 0, 0, true}, false);
+#else
             progress_bar_draw_status("Done", FP_COL_TEXT, FP_COL_BG);
             progress_bar_draw(1, 1, FP_COL_FILL, FP_COL_BG, FP_COL_TEXT);
+#endif
             uint64_t until = time_us_64() + FP_DONE_MIN_US;
 #if FRENS_HDMI // an LCD shows the screen at once
             if (flashProgressVideoStartUs != 0 &&
@@ -2328,7 +2504,7 @@ const char *storage_get_flash_manufacturer_name(uint8_t manufacturerId)
         }
     }
 
-    void flashProgressBegin(const char *title, const char *name)
+    void flashProgressBegin(const char *title, const char *name, bool)
     {
         startLcdLines(lcdMarginTop, lcdMarginBottom, lcdAudioSamples);
         lcd_lines_set_margins(0, 0); // the whole screen, the game's margins come back at the end
@@ -3197,7 +3373,8 @@ const char *storage_get_flash_manufacturer_name(uint8_t manufacturerId)
     /// If both file and memory overlay are not available, no overlay is loaded.
     /// @param filename
     /// @param overlay
-    void loadOverLay(const char *filename, const char *overlay)
+    /// @param sideBezel shown in place of overlay while the picture is magnified (hstx_setZoom, side_bezel.h)
+    void loadOverLay(const char *filename, const char *overlay, const struct side_bezel *sideBezel)
     {
 #if PICO_RP2350
         // Only possible when using framebuffer
@@ -3205,6 +3382,17 @@ const char *storage_get_flash_manufacturer_name(uint8_t manufacturerId)
         {
             return;
         }
+#if FRENS_LCD_FB && HSTX_ZOOM
+        struct Around // beside a magnified picture the LCD shows the new bezel, whichever is loaded
+        {
+            ~Around() { lcd_video_around_changed(); }
+        } around;
+#endif
+#if HSTX && HSTX_ZOOM
+        // A magnified picture leaves only the edge of the bezel visible
+        int x0, y0, x1, y1;
+        const bool isZoomed = hstx_zoomArea(&x0, &y0, &x1, &y1);
+#endif
 
         if (filename != nullptr)
         {
@@ -3235,6 +3423,10 @@ const char *storage_get_flash_manufacturer_name(uint8_t manufacturerId)
                 }
                 f_close(&fil);
                 printf("Loaded overlay file %s: %d bytes\n", filename, br + 4);
+#if HSTX && HSTX_ZOOM
+                if (isZoomed)
+                    side_bezel_finish(Video::fbBase(), x0, y0, x1, y1);
+#endif
                 return;
             }
             else
@@ -3242,6 +3434,13 @@ const char *storage_get_flash_manufacturer_name(uint8_t manufacturerId)
                 printf("Cannot open overlay file %s: %d\n", filename, fr);
             }
         }
+#if HSTX && HSTX_ZOOM
+        if (isZoomed && sideBezel != nullptr)
+        {
+            side_bezel_draw(Video::fbBase(), x0, y0, x1, y1, sideBezel);
+            return;
+        }
+#endif
         if (overlay == nullptr)
         {
             printf("No overlay data provided\n");
@@ -3258,6 +3457,21 @@ const char *storage_get_flash_manufacturer_name(uint8_t manufacturerId)
         }
         printf("Loading default overlay %dx%d\n", width, height);
         memcpy(Video::fbBase(), overlay + 4, width * height * sizeof(WORD));
+#endif
+    }
+
+    /// @brief No overlay: the framebuffer black, for the border setting Off
+    void clearOverLay()
+    {
+#if PICO_RP2350
+        if (!Frens::isFrameBufferUsed())
+        {
+            return;
+        }
+        memset(Video::fbBase(), 0, SCREENWIDTH * SCREENHEIGHT * sizeof(WORD));
+#if FRENS_LCD_FB && HSTX_ZOOM
+        lcd_video_around_changed();
+#endif
 #endif
     }
     uint32_t getCrcOfLoadedRom()

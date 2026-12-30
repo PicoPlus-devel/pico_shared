@@ -54,6 +54,14 @@ void menu(const char *title, char *errorMessage, bool isFatalError, bool showSpl
 void ClearScreen(int color);
 void putText(int x, int y, const char *text, int fgcolor, int bgcolor, bool wraplines = false, int offset = 0);
 void splash();  // is emulator specific
+// The splash screen, for an application that does not call menu(): the video and the sound run
+// already. Returns when it is over or a button is pressed; its page stays on the screen.
+void showSplashScreen();
+#if FRENS_GFX_MENU
+// The button clicks, for a list of the application's own: once per frame, with what was pressed in
+// it. Nothing else may give sound to the output meanwhile.
+void menuClicks(bool direction, bool button);
+#endif
 int showSettingsMenu(bool calledFromGame = false);
 
 // Optional FDS disk-swap hooks. The NES emulator wires these up to its
@@ -157,7 +165,8 @@ void menuSetStreamedExtensions(const char *extensions);
 // Optional settings of the emulator's own (the C64's fast disk load and joystick port,
 // say), listed in the settings menu after the shared ones, before Controller Test. Null
 // unless an emulator registers them. As with the shared settings the menu edits a copy:
-// set() is called for every option on SAVE only, CANCEL discards the changes and DEFAULT
+// set() is called for every option on SAVE only (graphical menu: when the settings are closed
+// with something changed), CANCEL or UNDO discards the changes and DEFAULT
 // selects default_choice. Keeping them is up to the emulator (a file of its own), so
 // struct settings - and every emulator's saved settings file - stay as they are.
 struct MenuEmulatorOption
@@ -168,10 +177,19 @@ struct MenuEmulatorOption
     const char *const *choice_names; // shown as the value; nullptr: OFF / ON (count 2)
     int default_choice;              // what DEFAULT selects
     int (*get)(void);                // the choice in effect
-    void (*set)(int choice);         // SAVE: the choice to keep
+    void (*set)(int choice);         // the choice to keep
 };
 #define MENU_MAX_EMULATOR_OPTIONS 12 // RoboCop 2 has 12 DIP switches
-void menuSetEmulatorOptions(const MenuEmulatorOption *options, int count);
+// The graphical menu lists them under "Emulator specific". An arcade port defines
+// FRENS_DIP_SWITCHES in its CMakeLists.txt: 1 when they are DIP switches and a change
+// restarts the game, 2 when other options are among them. Its panel is a little wider.
+#ifndef FRENS_DIP_SWITCHES
+#define FRENS_DIP_SWITCHES 0
+#endif
+// restartRows: bit k is set when a change of row k restarts the game. The graphical menu asks
+// first, as its settings are kept without SAVE.
+void menuSetEmulatorOptions(const MenuEmulatorOption *options, int count,
+                            uint32_t restartRows = FRENS_DIP_SWITCHES == 1 ? ~0u : 0);
 
 // Put a tape in the deck because the console just asked for one. Called from the
 // emulator's frame loop, not from the menu: SAVE CS1 / OLD CS1 name no file, so the
@@ -196,7 +214,13 @@ bool showTextEntry(const char *prompt, char *buf, size_t bufsize);
 
 void menuPumpBlankFrames(int count);
 bool showSaveStateMenu(int (*savestatefunc)(const char *path), int (*loadstatefunc)(const char *path), const char *extraMessage, SaveStateTypes quickSave);
+// The names that player 1's controller has for A (label 1) and B (label 2), one letter each: O and
+// X on a DualShock. For the captions; read them again while a screen stands, as a controller may
+// be connected or changed.
 void getButtonLabels(char *buttonLabel1, char *buttonLabel2);
+#if FRENS_GFX_MENU
+const char *getSelectLabel(); // the same for SELECT: "SELECT", "MODE" or "C"
+#endif
 void getQuickSavePath(char *path, size_t pathsize);
 void getSaveStatePath(char *path, size_t pathsize, int slot);
 void getAutoSaveStatePath(char *path, size_t pathsize);

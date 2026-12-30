@@ -51,6 +51,11 @@ int hstx_packet_set_audio_samples(hstx_packet_t *packet, const audio_sample_t *s
 // pico_hdmi upstream, with the sample-frequency code made configurable.
 int hstx_packet_set_audio_samples_cs(hstx_packet_t *packet, const audio_sample_t *samples, int num_samples,
                                      int frame_count);
+// The same as hstx_packet_set_audio_samples_cs with 4 samples plus hstx_encode_data_island (no vsync, hsync),
+// in one go and several times faster: this runs ~184 times a frame at 44.1 kHz. out: HSTX_DATA_ISLAND_WORDS
+// words; frame_count: a multiple of 4 below 192. Call hstx_encode_audio_init() once before.
+void hstx_encode_audio_init(void);
+int hstx_encode_audio_island(uint32_t *out, const audio_sample_t *samples, int frame_count);
 // Set the IEC 60958 channel-status sample-frequency code used by
 // hstx_packet_set_audio_samples_cs. Supported: 32000, 44100, 48000 Hz
 // (anything else falls back to the 48 kHz code). Called automatically by

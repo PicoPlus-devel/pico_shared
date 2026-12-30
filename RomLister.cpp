@@ -8,6 +8,16 @@
 #include "ffwrappers.h"
 #include "settings.h"
 
+// std::stable_sort() below asks for its work space with this form of new. The one
+// in the C++ library catches exceptions, which puts 3.5 KB of code that is never
+// used in SRAM.
+#include <new>
+#include <stdlib.h>
+void *operator new(size_t size, const std::nothrow_t &) noexcept
+{
+	return malloc(size);
+}
+
 // class to listing directories and files for a given extension on sd card
 namespace Frens
 {
@@ -23,6 +33,8 @@ namespace Frens
 		pFile = (FILINFO *)Frens::f_malloc(sizeof(FILINFO));
 		pDir = (DIR *)Frens::f_malloc(sizeof(DIR));
 		pTemp = (RomEntry *)Frens::f_malloc(sizeof(RomEntry));
+		directoryname = (char *)Frens::f_malloc(FF_MAX_LFN);
+		directoryname[0] = '\0';
 	}
 
 	RomLister::~RomLister()
@@ -43,6 +55,7 @@ namespace Frens
 		Frens::f_free(pFile);
 		Frens::f_free(pDir);
 		Frens::f_free(pTemp);
+		Frens::f_free(directoryname);
 	}
 
 	RomLister::RomEntry *RomLister::GetEntries()
@@ -98,8 +111,8 @@ namespace Frens
 		FRESULT fr;
 		numberOfEntries = 0;
 		// safer copy
-		strncpy(directoryname, directoryName, sizeof(directoryname) - 1);
-		directoryname[sizeof(directoryname) - 1] = '\0';
+		strncpy(directoryname, directoryName, FF_MAX_LFN - 1);
+		directoryname[FF_MAX_LFN - 1] = '\0';
 
 		// Fix: real empty check (old code compared pointer)
 		if (directoryname[0] == '\0')

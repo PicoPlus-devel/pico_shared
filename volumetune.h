@@ -14,6 +14,7 @@ namespace volumetune
     // true: play, from the first note when it was not playing. false: stop.
     void select(bool on);
     void stop();
+    bool active();
     // Once per menu frame (Menu_LoadFrame): tops up the output's buffer while playing.
     void pump();
     // The next mono sample at 44100 Hz. Public so the generator is built in every
